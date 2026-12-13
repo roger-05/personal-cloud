@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Everyday commands for Personal Cloud.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+[[ -f .env ]] || { echo "Not installed yet. Run ./install.sh first." >&2; exit 1; }
+S=infrastructure/scripts
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  start)   docker compose up -d --wait --wait-timeout 180 ;;
+  stop)    docker compose down ;;
+  status)  docker compose ps ;;
+  logs)    docker compose logs -f --tail 100 "$@" ;;
+  url)     grep '^APP_ORIGIN=' .env | cut -d= -f2- ;;
+  backup)  "$S/pc-backup.sh" "$@" ;;
+  restore) "$S/pc-restore.sh" "$@" ;;
+  update)
+    echo "Backing up before the update..."
+    "$S/pc-backup.sh" --keep 5 || { echo "Backup failed; update cancelled. Nothing was changed." >&2; exit 1; }
+    docker compose up -d --build --wait --wait-timeout 180
+    echo "Updated. If something looks wrong: ./pc restore backups/<newest>" ;;
+  *) echo "usage: ./pc start | stop | status | logs | url | backup | restore BACKUP | update" ;;
+esac

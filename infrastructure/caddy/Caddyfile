@@ -1,0 +1,40 @@
+# HTTPS front door for Personal Cloud (compose profile "https").
+#
+#   PC_DOMAIN  the name or IP people type, e.g. cloud.example.com, pc.home.arpa, 192.168.1.50
+#   PC_TLS     "internal"  -> certificates from Caddy's own local CA (LAN / VPN use).
+#                             Clients must trust the CA once: docs/install.md
+#              an e-mail   -> real certificates from Let's Encrypt (needs a public domain
+#                             and ports 80/443 reachable from the internet).
+#
+# Nothing here talks to any service run by the developers of this project.
+
+{$PC_DOMAIN} {
+	tls {$PC_TLS:internal}
+
+	encode zstd gzip
+
+	# Uploads and downloads can be large; do not buffer them in Caddy.
+	reverse_proxy frontend:3000 {
+		flush_interval -1
+		transport http {
+			response_header_timeout 0
+			dial_timeout 10s
+		}
+		# Caddy adds X-Forwarded-For with the real client address; the backend
+		# trusts it only from the private Docker network (TRUSTED_PROXIES).
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Request bodies are bounded by the application (chunks are <= UPLOAD_MAX_CHUNK;
+	# single-request uploads stream). No global limit here so large files work.
+	log {
+		output stdout
+		format console
+	}
+}

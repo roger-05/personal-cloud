@@ -1,0 +1,34 @@
+# Secrets - never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime data (file storage lives here by default) - never commit
+data/
+
+# Desktop client
+desktop/bin/
+
+# Backend
+backend/bin/
+*.test
+*.out
+
+# Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+frontend/*.tsbuildinfo
+
+# Misc
+.DS_Store
+*.log
+
+# Key material, backups, release builds
+secrets/*
+!secrets/.gitkeep
+backups/
+dist/

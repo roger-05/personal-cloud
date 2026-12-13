@@ -1,0 +1,2588 @@
+openapi: 3.0.3
+info:
+  title: Personal Cloud API
+  version: 1.0.0
+  description: |
+    REST API for Personal Cloud (Phase 2: authentication and core file storage).
+
+    Authentication uses a server-side session. `POST /auth/login` and
+    `POST /auth/register` set an HttpOnly session cookie; send it back on
+    every request. The cookie is named `__Host-pc_session` when
+    `COOKIE_SECURE=true` (default) and `pc_session` otherwise.
+
+    State-changing requests use `Content-Type: application/json`, except file
+    upload, which is `multipart/form-data`. Browser requests must originate
+    from the configured `APP_ORIGIN`.
+
+    ### Files and folders
+    Every file and folder belongs to one user and is visible only to them.
+    Another user's ids behave exactly like ids that do not exist (`404`), so
+    ids cannot be probed. Names are unique per folder, compared
+    case-insensitively, and files and folders share one namespace. File
+    contents live on the host filesystem under random identifiers; names are
+    metadata only and never become physical paths.
+
+    The top level is addressed by the folder id `root` when listing, and by
+    `null` / an omitted `parent_id` elsewhere.
+
+    ### Storage quotas
+    Each user has a storage limit. Uploads and copies that would exceed it
+    fail with `413 quota_exceeded`, even when many requests race.
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Backend, directly
+  - url: http://localhost:3000/api/v1
+    description: Through the web UI proxy (what the browser uses)
+tags:
+  - name: Uploads
+    description: Resumable, chunked uploads
+  - name: Previews
+  - name: Versions
+  - name: Search
+  - name: Trash
+  - name: Sharing
+  - name: Activity
+  - name: Public links
+  - name: Health
+  - name: Auth
+  - name: Folders
+  - name: Files
+  - name: Storage
+  - name: Admin
+  - name: Desktop sync
+    description: Device registration and the synchronisation protocol used by the `pcsync` desktop client.
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness probe
+      description: Reports that the process is running. Does not check dependencies.
+      operationId: getHealth
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /health/ready:
+    get:
+      tags: [Health]
+      summary: Readiness probe
+      description: Reports whether the database is reachable.
+      operationId: getReadiness
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          $ref: "#/components/responses/Error"
+  /setup:
+    get:
+      tags: [Auth]
+      summary: Is this a brand-new server, and can anyone sign up?
+      operationId: setupStatus
+      responses:
+        "200":
+          description: Setup state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  needs_setup: {type: boolean, description: "true until the first (administrator) account exists"}
+                  registration_open: {type: boolean}
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Create an account and sign in
+      description: |
+        The first account created on a fresh server becomes the administrator.
+        When `ALLOW_REGISTRATION=false`, only that first account can be created.
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Account created; session cookie set
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SetSessionCookie"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in
+      description: |
+        After 5 failed attempts for the same email within 15 minutes the
+        endpoint answers `429 too_many_attempts` until the window passes.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Signed in; session cookie set
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SetSessionCookie"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Sign out
+      description: Invalidates the session server-side and clears the cookie. Idempotent; works without a valid session.
+      operationId: logout
+      responses:
+        "204":
+          description: Signed out
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SetSessionCookie"
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user
+      operationId: getCurrentUser
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+  /admin/users:
+    get:
+      tags: [Admin]
+      summary: List all users with connection status, storage and activity (administrators only)
+      description: >-
+        Every user, with whether they are connected right now, their storage use
+        and the time of their last activity. Status is computed from heartbeats
+        and open sync connections (see "Connection status" in the architecture
+        notes), so it is correct even when a client vanished without saying goodbye.
+      operationId: adminListUsers
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: All users
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUsersResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [Admin]
+      summary: Add a regular user (administrators only)
+      description: Works even when public registration is closed. The new account is never an administrator.
+      operationId: adminCreateUser
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201": {description: Account created}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /admin/users/{id}:
+    get:
+      tags: [Admin]
+      summary: One user with sessions, devices and recent activity (administrators only)
+      description: >-
+        Opening a user's detail is itself recorded in the activity log (as
+        `admin.user_viewed`, against that user), because it exposes session
+        addresses and devices. Looking at yourself is not recorded.
+      operationId: adminGetUser
+      security:
+        - cookieAuth: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: The user and their connections
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserDetail"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [Admin]
+      summary: Disable/enable an account and/or set its storage limit (administrators only)
+      description: >-
+        Disabling signs the user out everywhere and permanently revokes their desktop
+        devices. You cannot disable yourself or the last active administrator. There is
+        deliberately no way to change a role. `quota_bytes: null` restores the server default.
+      operationId: adminUpdateUser
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                is_active: {type: boolean}
+                quota_bytes: {type: integer, format: int64, minimum: 0, nullable: true}
+      responses:
+        "200": {description: The updated user}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /admin/activity:
+    get:
+      tags: [Admin]
+      summary: Activity across all users (administrators only)
+      description: >-
+        Newest first. `admin_only=true` narrows it to what administrators did to
+        other people's data (and which users' details they opened), the audit
+        trail of administrative actions. `user_id` matches entries about that
+        user's data or made by that user.
+      operationId: adminActivity
+      security:
+        - cookieAuth: []
+      parameters:
+        - {name: admin_only, in: query, schema: {type: boolean}}
+        - {name: user_id, in: query, schema: {type: string, format: uuid}}
+        - {name: type, in: query, schema: {type: string, enum: [file, folder, share, admin]}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1}}
+        - {name: before, in: query, description: Cursor from a previous `next_before`., schema: {type: integer, format: int64}}
+      responses:
+        "200":
+          description: A page of entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminActivityList"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /library:
+    get:
+      tags: [Folders]
+      summary: Everyone whose files can be browsed
+      description: >-
+        Shared access: every signed-in user can view and download every user's
+        files, but can change only their own (administrators can change anyone's).
+        Browse another user's top level with `GET /folders/root?owner_id=`.
+        Only ids and display names are returned, never email addresses.
+      operationId: library
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The users
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [owners]
+                properties:
+                  owners:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Owner"
+        "401":
+          $ref: "#/components/responses/Error"
+  /folders/{id}:
+    parameters:
+      - $ref: "#/components/parameters/FolderIdOrRoot"
+    get:
+      tags: [Folders]
+      summary: List a folder
+      description: Returns the folder, its breadcrumb path, and its direct subfolders and files, each sorted by name. Use `root` for the top level.
+      operationId: getFolder
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Folder contents
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderContents"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [Folders]
+      summary: Rename and/or move a folder
+      description: |
+        Provide `name`, `parent_id`, or both. `parent_id: null` moves the folder
+        to the top level. A folder cannot be moved into itself or its own
+        subfolders (`invalid_move`), and nesting is limited to 64 levels
+        (`too_deep`). Id `root` is not valid here.
+      operationId: updateFolder
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRequest"
+      responses:
+        "200":
+          description: Updated folder
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [Folders]
+      summary: Move a folder (and everything in it) to the trash
+      description: "Soft delete (changed in Phase 3; Phase 2 deleted permanently). The folder, its subfolders and files disappear from every normal view, their share links stop working, and they keep counting toward quota until restored or permanently deleted via `/trash`."
+      operationId: deleteFolder
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /folders:
+    post:
+      tags: [Folders]
+      summary: Create a folder
+      operationId: createFolder
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateFolderRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /files:
+    post:
+      tags: [Files]
+      summary: Upload a file
+      description: |
+        Send one file as `multipart/form-data` in a field named `file`. The body
+        is streamed to disk; file size is limited only by the user's quota.
+        Send a correct `Content-Length` so that a file that cannot fit is
+        refused immediately, before any data is transferred.
+
+        The media type is detected from the content (and the extension when the
+        content is generic); the type declared by the client is ignored.
+        Only the final path component of the supplied filename is used.
+      operationId: uploadFile
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: parent_id
+          in: query
+          description: Destination folder. Omit (or `root`) for the top level.
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Conflict"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: Stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "408":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /files/{id}:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Files]
+      summary: Get file metadata
+      operationId: getFile
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: File metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [Files]
+      summary: Rename and/or move a file
+      description: "Provide `name`, `parent_id`, or both. `parent_id: null` moves the file to the top level. Content is not touched."
+      operationId: updateFile
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRequest"
+      responses:
+        "200":
+          description: Updated file
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [Files]
+      summary: Move a file to the trash
+      description: "Soft delete (changed in Phase 3; Phase 2 deleted permanently). Restore it with `POST /trash/file/{id}/restore`; delete it for good with `DELETE /trash/file/{id}`. Quota is freed only on permanent deletion."
+      operationId: deleteFile
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /files/{id}/content:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Files]
+      summary: Download a file
+      description: |
+        Streams the file. Supports `Range` and conditional requests
+        (`If-None-Match` with the `ETag`, which is the SHA-256), so interrupted
+        downloads can resume. Always sent as an attachment and never rendered
+        inline.
+      operationId: downloadFile
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: File content
+          headers:
+            ETag:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+              example: attachment; filename=report.pdf
+          content:
+            "*/*":
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: Partial content (range request)
+        "304":
+          description: Not modified
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "416":
+          description: Range not satisfiable
+  /files/{id}/copy:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    post:
+      tags: [Files]
+      summary: Copy a file
+      description: |
+        Creates an independent copy (new content on disk) that counts against
+        the quota. Defaults to the source's folder with `conflict: rename`, so
+        copying in place yields `name (1).ext`. The copy is verified against the
+        source's checksum.
+      operationId: copyFile
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CopyRequest"
+      responses:
+        "201":
+          description: Copy created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /files/{id}/preview:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Previews]
+      summary: Describe how a file can be previewed
+      operationId: previewFile
+      description: "Returns the preview kind (image, pdf, text, document or none). Text and extracted document text (capped at 256 KiB) is returned inline; images and PDFs are fetched from `/inline`. Unsupported or mismatched types return kind `none` with a reason."
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreviewResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /files/{id}/inline:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Previews]
+      summary: Stream a verified image or PDF for display
+      operationId: inlineFile
+      description: "Served only for png, jpeg, gif, webp, bmp and PDF whose bytes match their type; everything else is 415. Sent with `nosniff`, a restrictive CSP and `X-Frame-Options: SAMEORIGIN`. SVG is never served inline. Supports ranges."
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+  /files/{id}/versions:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Versions]
+      summary: List a file's versions, newest first
+      operationId: listVersions
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionList"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [Versions]
+      summary: Upload a new version
+      operationId: uploadVersion
+      description: "Multipart field `file`. Streams like a normal upload; counts toward quota; applies the retention limit."
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: The updated file and the new version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+  /files/{id}/versions/{version}/content:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Versions]
+      summary: Download one version
+      operationId: downloadVersion
+      description: "Attachment. Supports ranges."
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /files/{id}/versions/{version}/restore:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    post:
+      tags: [Versions]
+      summary: Restore a version
+      operationId: restoreVersion
+      description: "Creates a NEW version that is a verified copy of the chosen one; history is never rewritten. 409 `already_current` if it is the current version; 413 if the copy does not fit the quota; 500 `content_corrupt` if the stored object fails its checksum."
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        "201":
+          description: The updated file and the new version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+  /files/{id}/versions/{version}:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    delete:
+      tags: [Versions]
+      summary: Delete one old version
+      operationId: deleteVersion
+      description: "The current version cannot be deleted (409 `current_version`). Frees its quota."
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /search:
+    get:
+      tags: [Search]
+      summary: Search files and folders
+      operationId: search
+      description: "Results are always limited to the caller's own live (not trashed) items. Folders are included unless `type` or `ext` selects files only."
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: q
+        in: query
+        description: Case-insensitive substring of the name (max 255). `%`, `_` and `\\` are literal.
+        schema:
+          type: string
+      - name: type
+        in: query
+        description: One of image, video, audio, pdf, document, spreadsheet, presentation, archive, text, other, folder.
+        schema:
+          type: string
+      - name: ext
+        in: query
+        description: File extension without the dot, e.g. `pdf`. Excludes folders.
+        schema:
+          type: string
+      - name: folder_id
+        in: query
+        description: A folder id, or `root` for the top level. Omit to search everything.
+        schema:
+          type: string
+      - name: recursive
+        in: query
+        description: Include subfolders. Default true with a folder id; false with `root`.
+        schema:
+          type: boolean
+      - name: modified_after
+        in: query
+        description: RFC 3339 or YYYY-MM-DD; inclusive.
+        schema:
+          type: string
+      - name: modified_before
+        in: query
+        description: RFC 3339 or YYYY-MM-DD; exclusive.
+        schema:
+          type: string
+      - name: sort
+        in: query
+        description: name (default), size or modified.
+        schema:
+          type: string
+      - name: order
+        in: query
+        description: asc (default) or desc.
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: Page size, default 50, max 200.
+        schema:
+          type: integer
+      - name: offset
+        in: query
+        description: Items to skip.
+        schema:
+          type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /recent:
+    get:
+      tags: [Search]
+      summary: Recently modified files
+      operationId: recentFiles
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: limit
+        in: query
+        description: Default 50, max 200.
+        schema:
+          type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecentResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+  /trash:
+    get:
+      tags: [Trash]
+      summary: List trashed items
+      operationId: listTrash
+      description: "Only the item the user deleted is listed (a folder stands for its whole subtree). `purge_at` is set when automatic cleanup is enabled."
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrashList"
+        "401":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [Trash]
+      summary: Permanently delete everything in the trash
+      operationId: emptyTrash
+      description: "Frees storage and quota, including every version, and removes share links."
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmptyTrashResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+  /trash/{kind}/{id}/restore:
+    post:
+      tags: [Trash]
+      summary: Restore a trashed item
+      operationId: restoreTrash
+      description: "Returns to the original folder if it still exists, otherwise to the top level (`relocated`). A name clash is resolved by renaming (`renamed`). A folder returns with everything that was trashed with it."
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [file, folder]
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoredResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /trash/{kind}/{id}:
+    delete:
+      tags: [Trash]
+      summary: Permanently delete one trashed item
+      operationId: purgeTrash
+      description: "Only items that are in the trash can be purged this way."
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [file, folder]
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /files/{id}/shares:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    post:
+      tags: [Sharing]
+      summary: Create a share link
+      operationId: createShare
+      description: "`expires_at` omitted = server default (`SHARE_DEFAULT_EXPIRY`); `null` = never (refused when `SHARE_MAX_EXPIRY` is set). `password` is optional (6-128 characters). `allow_download` defaults to true."
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShareRequest"
+      responses:
+        "201":
+          description: The link
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    get:
+      tags: [Sharing]
+      summary: List links for a file
+      operationId: listFileShares
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareList"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /shares:
+    get:
+      tags: [Sharing]
+      summary: List all of the caller's links
+      operationId: listShares
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareList"
+        "401":
+          $ref: "#/components/responses/Error"
+  /shares/{id}:
+    get:
+      tags: [Sharing]
+      summary: Get a link
+      operationId: getShare
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [Sharing]
+      summary: Change a link
+      operationId: updateShare
+      description: "Any of `password` (string sets, `null` removes), `allow_download`, `expires_at`. Changing the password ends existing unlocks. A revoked link cannot be changed (409)."
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateShareRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [Sharing]
+      summary: Revoke a link
+      operationId: revokeShare
+      description: "Permanent and idempotent. The file is untouched."
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: Revoked
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /activity:
+    get:
+      tags: [Activity]
+      summary: The caller's activity log
+      operationId: listActivity
+      description: "Newest first. Page with `before` set to the previous `next_before`."
+      security:
+        - cookieAuth: []
+      parameters:
+      - name: type
+        in: query
+        description: file, folder or share
+        schema:
+          type: string
+      - name: file_id
+        in: query
+        description: Entries about one file (history survives its deletion)
+        schema:
+          type: string
+      - name: share_id
+        in: query
+        description: Entries about one link
+        schema:
+          type: string
+      - name: before
+        in: query
+        description: Cursor
+        schema:
+          type: integer
+      - name: limit
+        in: query
+        description: Default 50, max 200
+        schema:
+          type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActivityList"
+        "401":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /files/{id}/activity:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Activity]
+      summary: Activity log of one file
+      operationId: fileActivity
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActivityList"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /public/shares/{token}:
+    get:
+      tags: [Public links]
+      summary: Describe a link
+      operationId: publicShareMeta
+      description: "For a password-protected link that has not been unlocked, only `requires_password` is revealed. 404 = unknown token or file removed; 410 = `share_expired` or `share_revoked`."
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        description: The 43-character share token. No session is needed; the token is the credential.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicShare"
+        "404":
+          $ref: "#/components/responses/Error"
+        "410":
+          $ref: "#/components/responses/Error"
+  /public/shares/{token}/unlock:
+    post:
+      tags: [Public links]
+      summary: Unlock a password-protected link
+      operationId: unlockShare
+      description: "Sets an HttpOnly cookie `pc_share` whose Path is this link only. Five wrong passwords lock the link for 15 minutes (429 with `Retry-After`)."
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        description: The 43-character share token. No session is needed; the token is the credential.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnlockRequest"
+      responses:
+        "204":
+          description: Unlocked
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "410":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+  /public/shares/{token}/preview:
+    get:
+      tags: [Public links]
+      summary: Preview descriptor
+      operationId: publicPreview
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        description: The 43-character share token. No session is needed; the token is the credential.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreviewOnly"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "410":
+          $ref: "#/components/responses/Error"
+  /public/shares/{token}/inline:
+    get:
+      tags: [Public links]
+      summary: Inline image or PDF
+      operationId: publicInline
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        description: The 43-character share token. No session is needed; the token is the credential.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+      responses:
+        "200":
+          description: OK
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "410":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+  /public/shares/{token}/content:
+    get:
+      tags: [Public links]
+      summary: Download
+      operationId: publicDownload
+      description: "403 `download_disabled` on view-only links, including for Range requests."
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        description: The 43-character share token. No session is needed; the token is the credential.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+      responses:
+        "200":
+          description: OK
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "410":
+          $ref: "#/components/responses/Error"
+  /sync/devices:
+    post:
+      tags: [Desktop sync]
+      summary: Register a desktop device
+      operationId: registerSyncDevice
+      description: "Called once, with the user's normal session. Returns a device token that is shown exactly once; only its SHA-256 is stored. The device then uses `Authorization: Bearer <token>` and never holds the password."
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, maxLength: 100}
+                platform: {type: string, maxLength: 50}
+                client_version: {type: string, maxLength: 50}
+      responses:
+        "201":
+          description: Registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device: {$ref: "#/components/schemas/SyncDevice"}
+                  token: {type: string, example: "pcd_..."}
+        "401":
+          $ref: "#/components/responses/Error"
+    get:
+      tags: [Desktop sync]
+      summary: List the user's devices
+      operationId: listSyncDevices
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  devices:
+                    type: array
+                    items: {$ref: "#/components/schemas/SyncDevice"}
+  /sync/devices/{id}:
+    delete:
+      tags: [Desktop sync]
+      summary: Revoke a device
+      operationId: revokeSyncDevice
+      description: "The device's token stops working immediately and its WebSocket is closed at the next keep-alive."
+      security:
+        - cookieAuth: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Revoked}
+        "404":
+          $ref: "#/components/responses/Error"
+  /sync/device:
+    delete:
+      tags: [Desktop sync]
+      summary: Revoke the calling device (sign out)
+      operationId: revokeSelfSyncDevice
+      security:
+        - deviceAuth: []
+      responses:
+        "204": {description: Revoked}
+  /sync/info:
+    get:
+      tags: [Desktop sync]
+      summary: Protocol version, account, device and the current feed position
+      operationId: syncInfo
+      security:
+        - deviceAuth: []
+      responses:
+        "200": {description: OK}
+  /sync/changes:
+    get:
+      tags: [Desktop sync]
+      summary: Items changed after a cursor
+      operationId: syncChanges
+      description: "Returns each changed item once with its CURRENT state (never a replayed intermediate state); deleted, trashed and purged items are tombstones (`deleted: true`). Cursor `0` yields everything. Sequence numbers are visible in commit order, so a reader that has seen N has seen everything below N. `410 cursor_expired` means the cursor predates the retained history (tombstones are kept 90 days) or is ahead of the server: re-read `/sync/tree`."
+      security:
+        - deviceAuth: []
+      parameters:
+        - {name: cursor, in: query, required: true, schema: {type: integer, minimum: 0}}
+        - {name: limit, in: query, schema: {type: integer, default: 500, maximum: 2000}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SyncChangePage"}
+        "410":
+          $ref: "#/components/responses/Error"
+  /sync/tree:
+    get:
+      tags: [Desktop sync]
+      summary: Page through every live item
+      operationId: syncTree
+      description: "For first runs, expired cursors and verification. Pages are ordered by id. `cursor` is the feed position read BEFORE listing began: continue the feed from the first page's value so anything that changes during the listing is replayed rather than missed."
+      security:
+        - deviceAuth: []
+      parameters:
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+        - {name: limit, in: query, schema: {type: integer, default: 500, maximum: 2000}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SyncTreePage"}
+  /sync/entries/{id}:
+    get:
+      tags: [Desktop sync]
+      summary: Current state of one item
+      operationId: syncEntry
+      description: "An id that does not exist (purged, unknown, or another user's) is reported as a tombstone with an empty `kind`. Clients call this to confirm a deletion before removing a local copy."
+      security:
+        - deviceAuth: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200": {description: OK}
+  /sync/folders:
+    post:
+      tags: [Desktop sync]
+      summary: Create a folder
+      operationId: syncCreateFolder
+      security:
+        - deviceAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+                parent_id: {type: string, format: uuid, nullable: true}
+      responses:
+        "201": {description: Created}
+        "409":
+          $ref: "#/components/responses/Error"
+  /sync/files:
+    post:
+      tags: [Desktop sync]
+      summary: Upload a new file
+      operationId: syncCreateFile
+      description: "Raw bytes as the body. `X-Content-SHA256` is required and is verified while the body streams; a mismatch (the file changed while being read) is `422 checksum_mismatch` and nothing is committed. An existing name is `409 name_conflict`, never a replacement."
+      security:
+        - deviceAuth: []
+      parameters:
+        - {name: name, in: query, required: true, schema: {type: string}}
+        - {name: parent_id, in: query, schema: {type: string, format: uuid}}
+        - {name: X-Content-SHA256, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "201": {description: Created}
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /sync/files/{id}/content:
+    get:
+      tags: [Desktop sync]
+      summary: Download a file (resumable)
+      operationId: syncDownload
+      description: "Supports `Range`. The ETag is the content checksum; a client resuming with `If-Range` receives the whole new content (200) if the file changed in the meantime, never a splice of two versions."
+      security:
+        - deviceAuth: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200": {description: Full content}
+        "206": {description: Partial content}
+    put:
+      tags: [Desktop sync]
+      summary: Upload a new version, conditional on the base version
+      operationId: syncPutContent
+      description: "Optimistic concurrency: accepted only if the file is still at `base_version`, checked atomically inside the storage transaction (`409 version_conflict` otherwise, nothing written). If the server already holds exactly these bytes the answer is `200` with `unchanged: true` (a retry whose first attempt succeeded). A trashed or purged file is `404`."
+      security:
+        - deviceAuth: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: base_version, in: query, required: true, schema: {type: integer}}
+        - {name: X-Content-SHA256, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "200": {description: Stored (or unchanged)}
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /sync/files/{id}:
+    delete:
+      tags: [Desktop sync]
+      summary: Move a file to the trash, conditional on the base version
+      operationId: syncDeleteFile
+      description: "`409 version_conflict` if the file changed since `base_version`: a device that deleted version 3 must not remove a version 4 it has never seen."
+      security:
+        - deviceAuth: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: base_version, in: query, required: true, schema: {type: integer}}
+      responses:
+        "204": {description: Trashed}
+        "409":
+          $ref: "#/components/responses/Error"
+  /sync/folders/{id}:
+    delete:
+      tags: [Desktop sync]
+      summary: Move an EMPTY folder to the trash
+      operationId: syncDeleteFolder
+      description: "`409 folder_not_empty` if anything live is inside; devices delete children first, so files another device just added are never swept away."
+      security:
+        - deviceAuth: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Trashed}
+        "409":
+          $ref: "#/components/responses/Error"
+  /sync/items/{id}:
+    patch:
+      tags: [Desktop sync]
+      summary: Rename and/or move a file or folder, conditional on the base revision
+      operationId: syncMove
+      description: "`base_revision` is required; `409 revision_conflict` if the item changed since. Name collisions are `409 name_conflict`. `parent_id: null` moves to the top level; omit it to leave the parent alone."
+      security:
+        - deviceAuth: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base_revision]
+              properties:
+                name: {type: string}
+                parent_id: {type: string, format: uuid, nullable: true}
+                base_revision: {type: integer}
+      responses:
+        "200": {description: Moved}
+        "409":
+          $ref: "#/components/responses/Error"
+  /sync/ws:
+    get:
+      tags: [Desktop sync]
+      summary: Real-time channel (WebSocket)
+      operationId: syncWebSocket
+      description: "Upgrade with `Authorization: Bearer`. Browser origins are refused. Messages: `{\"type\":\"hello\"|\"changed\",\"cursor\":N}`. A message is only a hint to call `/sync/changes`; it carries no data, bursts coalesce, and the cursor lets a client skip the call when it is already current. The server pings every 25s and closes the socket of a revoked device."
+      security:
+        - deviceAuth: []
+      responses:
+        "101": {description: Switching Protocols}
+        "401":
+          $ref: "#/components/responses/Error"
+  /storage/usage:
+    get:
+      tags: [Storage]
+      summary: Current user's storage usage
+      operationId: getStorageUsage
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Usage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+  /uploads:
+    post:
+      tags: [Uploads]
+      summary: Start a resumable (chunked) upload
+      description: >-
+        Same permission rules as `POST /files` (or as uploading a new version when `file_id`
+        is given). Nothing is stored until the upload is completed. Reject early with 413 when
+        `size` cannot fit the owner's quota.
+      operationId: createUpload
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [size]
+              properties:
+                name: {type: string, description: Required unless file_id is given}
+                size: {type: integer, format: int64, minimum: 0}
+                sha256: {type: string, description: "Optional 64-hex SHA-256; verified while the data is stored. A mismatch stores nothing."}
+                parent_id: {type: string, format: uuid, nullable: true}
+                owner_id: {type: string, format: uuid, description: Administrators only}
+                file_id: {type: string, format: uuid, description: Upload a new version of this file}
+                conflict: {type: string, enum: [reject, rename]}
+      responses:
+        "201":
+          description: Session created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UploadEnvelope"}
+        "413": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+    get:
+      tags: [Uploads]
+      summary: Your unfinished and recently finished uploads
+      operationId: listUploads
+      security: [{cookieAuth: []}]
+      responses:
+        "200":
+          description: Sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uploads: {type: array, items: {$ref: "#/components/schemas/UploadSession"}}
+                  max_chunk_bytes: {type: integer, format: int64}
+  /uploads/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Uploads]
+      summary: Progress of an upload (where to resume from)
+      description: Sessions are private to the user who created them; anyone else gets 404. The `Upload-Offset` header repeats `upload.offset`.
+      operationId: getUpload
+      security: [{cookieAuth: []}]
+      responses:
+        "200":
+          description: The session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UploadEnvelope"}
+        "404": {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [Uploads]
+      summary: Send the next chunk
+      description: >-
+        Body is the raw bytes (`Content-Type: application/octet-stream`), at most
+        `max_chunk_bytes`. `offset` must equal the server's current offset; otherwise 409
+        `offset_mismatch` with `details.offset` set to where the server actually is, which makes
+        resuming after a lost reply or a restart a one-step operation. Chunks must stay below
+        10 MB because the web UI layer truncates larger proxied bodies.
+      operationId: appendUpload
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: offset, in: query, required: true, schema: {type: integer, format: int64, minimum: 0}}
+        - {name: X-Chunk-SHA256, in: header, required: false, description: Optional SHA-256 of this chunk, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "200":
+          description: Chunk stored; the new offset
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UploadEnvelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "410": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [Uploads]
+      summary: Cancel an upload and discard its data
+      operationId: abortUpload
+      security: [{cookieAuth: []}]
+      responses:
+        "204": {description: Cancelled}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /uploads/{id}/complete:
+    post:
+      tags: [Uploads]
+      summary: Finish the upload
+      description: >-
+        Streams the chunks through the normal pipeline (quota, deduplication, encryption,
+        naming) and verifies the SHA-256 if one was declared; a mismatch (400
+        `checksum_mismatch`) stores nothing and costs no quota. Answers 201 with the file
+        when it finishes quickly, otherwise 202; repeat the call (or poll `GET /uploads/{id}`)
+        until 201. Idempotent. A name conflict leaves the session usable: retry with
+        `conflict: rename`.
+      operationId: completeUpload
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sha256: {type: string}
+                conflict: {type: string, enum: [reject, rename]}
+      responses:
+        "201":
+          description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  upload: {$ref: "#/components/schemas/UploadSession"}
+                  file: {type: object, description: The stored file (same shape as POST /files)}
+        "202":
+          description: Still finishing
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UploadEnvelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /admin/users/{id}/revoke-sessions:
+    post:
+      tags: [Admin]
+      summary: Sign a user out of every browser (administrators only)
+      operationId: adminRevokeSessions
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: How many sessions ended
+          content:
+            application/json:
+              schema: {type: object, properties: {revoked_sessions: {type: integer}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /admin/devices:
+    get:
+      tags: [Admin]
+      summary: Every desktop device with owner and connection state (administrators only)
+      operationId: adminDevices
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: Devices}
+        "403": {$ref: "#/components/responses/Error"}
+  /admin/devices/{id}:
+    delete:
+      tags: [Admin]
+      summary: Revoke a desktop device for good (administrators only)
+      operationId: adminRevokeDevice
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Revoked}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /admin/audit:
+    get:
+      tags: [Admin]
+      summary: Security audit log (administrators only)
+      description: >-
+        Sign-ins and failures, sign-outs, registrations, throttled and cross-origin-blocked
+        requests, and administrative actions. Newest first.
+      operationId: adminAudit
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: event, in: query, description: "Exact event name or a prefix such as `auth.`, `security.`, `admin.`", schema: {type: string}}
+        - {name: success, in: query, schema: {type: boolean}}
+        - {name: actor_id, in: query, schema: {type: string, format: uuid}}
+        - {name: ip, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200}}
+        - {name: before, in: query, description: Cursor from a previous `next`., schema: {type: integer, format: int64}}
+      responses:
+        "200":
+          description: A page of entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entries: {type: array, items: {$ref: "#/components/schemas/AuditEntry"}}
+                  next: {type: integer, format: int64, description: "0 when there are no older entries"}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /admin/health:
+    get:
+      tags: [Admin]
+      summary: Server health, storage and security dashboard (administrators only)
+      description: >-
+        Server and database status, disk space, storage totals including deduplication savings
+        and encryption coverage, uploads in progress, users and devices, enabled protections,
+        and a list of `alerts` the administrator should look at.
+      operationId: adminHealth
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: The dashboard data}
+        "403": {$ref: "#/components/responses/Error"}
+  /admin/storage/verify:
+    get:
+      tags: [Admin]
+      summary: Quick integrity check of stored objects (administrators only)
+      description: Checks that every registered object exists with the expected size. The thorough check (re-hash, decrypt) is `pcctl fsck -deep`.
+      operationId: adminVerifyStorage
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: "`ok`, `checked` and a list of `problems`"}
+        "403": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    FolderIdOrRoot:
+      name: id
+      in: path
+      required: true
+      description: >-
+        A folder id, or `root` for the top level (listing only). Any signed-in
+        user may list any folder; `root` is your own top level unless you add
+        `?owner_id=<user id>` to see someone else's. Changing a folder is for its
+        owner and administrators; everyone else gets `403 forbidden`.
+      schema:
+        type: string
+    FileId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Conflict:
+      name: conflict
+      in: query
+      description: What to do if the name is taken. `reject` fails with 409; `rename` picks `name (1).ext`, `name (2).ext`, ...
+      schema:
+        type: string
+        enum: [reject, rename]
+        default: reject
+  securitySchemes:
+    deviceAuth:
+      type: http
+      scheme: bearer
+      description: Device token (`pcd_...`) issued by `POST /sync/devices`. Valid only on the device-scoped sync routes.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-pc_session
+      description: HttpOnly session cookie (`pc_session` when COOKIE_SECURE=false).
+  headers:
+    SetSessionCookie:
+      description: HttpOnly, SameSite=Lax session cookie (Secure when COOKIE_SECURE=true). On logout it is expired.
+      schema:
+        type: string
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            invalidCredentials:
+              summary: Wrong email or password
+              value:
+                error:
+                  code: invalid_credentials
+                  message: Invalid email or password
+                  request_id: 3f2a9c1d5e7b8a40
+            validation:
+              summary: Field validation failure
+              value:
+                error:
+                  code: validation_failed
+                  message: One or more fields are invalid
+                  details:
+                    password: Password must be at least 10 characters
+                  request_id: 3f2a9c1d5e7b8a40
+  schemas:
+    SyncEntry:
+      type: object
+      properties:
+        kind: {type: string, enum: [file, folder]}
+        id: {type: string, format: uuid}
+        parent_id: {type: string, format: uuid, nullable: true}
+        name: {type: string}
+        revision: {type: integer, description: "Bumped on every change to the item; guards moves."}
+        version: {type: integer, description: "Content version (files); guards content writes and deletes."}
+        size_bytes: {type: integer}
+        sha256: {type: string}
+        modified_at: {type: string, format: date-time}
+        deleted: {type: boolean, description: "Tombstone: only kind, id and revision are meaningful."}
+    SyncChangePage:
+      type: object
+      properties:
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/SyncEntry"}
+        cursor: {type: integer}
+        has_more: {type: boolean}
+    SyncTreePage:
+      type: object
+      properties:
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/SyncEntry"}
+        next_after: {type: string, description: "Empty on the last page."}
+        cursor: {type: integer}
+    SyncDevice:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        platform: {type: string}
+        client_version: {type: string}
+        created_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time, nullable: true}
+        revoked_at: {type: string, format: date-time, nullable: true}
+    Folder:
+      type: object
+      required: [id, parent_id, name, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    File:
+      type: object
+      required: [id, folder_id, name, mime_type, size_bytes, sha256, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        folder_id:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+        mime_type:
+          type: string
+          example: application/pdf
+        size_bytes:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+          description: Hex SHA-256 of the content.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Crumb:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    FolderContents:
+      type: object
+      required: [folder, breadcrumbs, folders, files]
+      properties:
+        folder:
+          allOf:
+            - $ref: "#/components/schemas/Folder"
+          nullable: true
+          description: The listed folder; null for the top level.
+        breadcrumbs:
+          type: array
+          description: Ancestors from the top level down to and including this folder.
+          items:
+            $ref: "#/components/schemas/Crumb"
+        folders:
+          type: array
+          items:
+            $ref: "#/components/schemas/Folder"
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/File"
+        owner:
+          $ref: "#/components/schemas/Owner"
+        permissions:
+          $ref: "#/components/schemas/Permissions"
+    Owner:
+      type: object
+      required: [id, display_name]
+      properties:
+        id: {type: string, format: uuid}
+        display_name: {type: string}
+        is_you: {type: boolean, description: True when this is the signed-in user.}
+    Permissions:
+      type: object
+      description: What the signed-in user may do in this owner's space. The server enforces the same rules on every request.
+      required: [can_modify, can_upload]
+      properties:
+        can_modify: {type: boolean, description: "Rename, move, delete, new versions. True for the owner and for administrators."}
+        can_upload: {type: boolean, description: Add files and folders here.}
+    FolderResponse:
+      type: object
+      required: [folder]
+      properties:
+        folder:
+          $ref: "#/components/schemas/Folder"
+    FileResponse:
+      type: object
+      required: [file]
+      properties:
+        file:
+          $ref: "#/components/schemas/File"
+    CreateFolderRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+    UpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: New parent folder; `null` moves to the top level. Omit to leave unchanged.
+    CopyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Destination folder; `null` is the top level. Omit to copy into the same folder.
+        conflict:
+          type: string
+          enum: [reject, rename]
+          default: rename
+    Usage:
+      type: object
+      required: [used_bytes, limit_bytes, file_count, folder_count]
+      properties:
+        used_bytes:
+          type: integer
+          format: int64
+        limit_bytes:
+          type: integer
+          format: int64
+        file_count:
+          type: integer
+          format: int64
+        folder_count:
+          type: integer
+          format: int64
+    UsageResponse:
+      type: object
+      required: [usage]
+      properties:
+        usage:
+          $ref: "#/components/schemas/Usage"
+    Role:
+      type: string
+      enum: [user, admin]
+    User:
+      type: object
+      required: [id, email, display_name, role, is_active, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        role:
+          $ref: "#/components/schemas/Role"
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    UserResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+    UsersResponse:
+      type: object
+      required: [users]
+      properties:
+        users:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, display_name, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        password:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 128
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          example: ok
+        version:
+          type: string
+          example: dev
+        database:
+          type: string
+          example: ok
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable error code.
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties:
+                type: string
+              description: Per-field messages for `validation_failed`.
+            request_id:
+              type: string
+
+    FileVersion:
+      type: object
+      properties:
+        version: {type: integer}
+        size_bytes: {type: integer, format: int64}
+        mime_type: {type: string}
+        sha256: {type: string}
+        created_at: {type: string, format: date-time}
+        restored_from: {type: integer, nullable: true}
+        is_current: {type: boolean}
+    VersionList:
+      type: object
+      properties:
+        versions:
+          type: array
+          items: {$ref: "#/components/schemas/FileVersion"}
+    VersionResponse:
+      type: object
+      properties:
+        file: {$ref: "#/components/schemas/File"}
+        version: {$ref: "#/components/schemas/FileVersion"}
+    Preview:
+      type: object
+      properties:
+        kind: {type: string, enum: [image, pdf, text, document, none]}
+        supported: {type: boolean}
+        reason: {type: string, enum: [unsupported_type, binary, too_large, unreadable]}
+        mime_type: {type: string}
+        text: {type: string}
+        truncated: {type: boolean}
+    PreviewResponse:
+      type: object
+      properties:
+        file: {$ref: "#/components/schemas/File"}
+        preview: {$ref: "#/components/schemas/Preview"}
+    PreviewOnly:
+      type: object
+      properties:
+        preview: {$ref: "#/components/schemas/Preview"}
+    SearchItem:
+      type: object
+      properties:
+        kind: {type: string, enum: [file, folder]}
+        id: {type: string, format: uuid}
+        parent_id: {type: string, format: uuid, nullable: true}
+        name: {type: string}
+        mime_type: {type: string}
+        size_bytes: {type: integer, format: int64}
+        category: {type: string}
+        path: {type: string, description: "Containing folder, e.g. /Work/2024; / at the top level"}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SearchResult:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/SearchItem"}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+    RecentResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/SearchItem"}
+    TrashEntry:
+      type: object
+      properties:
+        kind: {type: string, enum: [file, folder]}
+        id: {type: string, format: uuid}
+        name: {type: string}
+        mime_type: {type: string}
+        size_bytes: {type: integer, format: int64}
+        file_count: {type: integer}
+        deleted_at: {type: string, format: date-time}
+        original_path: {type: string}
+        purge_at: {type: string, format: date-time, nullable: true}
+    TrashList:
+      type: object
+      properties:
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/TrashEntry"}
+    RestoredResponse:
+      type: object
+      properties:
+        restored:
+          type: object
+          properties:
+            kind: {type: string}
+            id: {type: string, format: uuid}
+            name: {type: string}
+            parent_id: {type: string, format: uuid, nullable: true}
+            relocated: {type: boolean}
+            renamed: {type: boolean}
+    EmptyTrashResponse:
+      type: object
+      properties:
+        deleted: {type: integer}
+    Share:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        file_id: {type: string, format: uuid}
+        file_name: {type: string}
+        file_size_bytes: {type: integer, format: int64}
+        mime_type: {type: string}
+        url: {type: string, description: "Link to give to recipients: APP_ORIGIN/s/<token>. Owner-only."}
+        has_password: {type: boolean}
+        allow_download: {type: boolean}
+        expires_at: {type: string, format: date-time, nullable: true}
+        revoked_at: {type: string, format: date-time, nullable: true}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        access_count: {type: integer}
+        download_count: {type: integer}
+        last_accessed_at: {type: string, format: date-time, nullable: true}
+        status: {type: string, enum: [active, expired, revoked, file_in_trash]}
+    ShareResponse:
+      type: object
+      properties:
+        share: {$ref: "#/components/schemas/Share"}
+    ShareList:
+      type: object
+      properties:
+        shares:
+          type: array
+          items: {$ref: "#/components/schemas/Share"}
+    CreateShareRequest:
+      type: object
+      properties:
+        password: {type: string, minLength: 6, maxLength: 128}
+        allow_download: {type: boolean}
+        expires_at: {type: string, format: date-time, nullable: true}
+    UpdateShareRequest:
+      type: object
+      properties:
+        password: {type: string, nullable: true, minLength: 6, maxLength: 128}
+        allow_download: {type: boolean}
+        expires_at: {type: string, format: date-time, nullable: true}
+    ActivityEntry:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        event: {type: string, example: file.version_restored}
+        file_id: {type: string, format: uuid, nullable: true}
+        folder_id: {type: string, format: uuid, nullable: true}
+        share_id: {type: string, format: uuid, nullable: true}
+        item_name: {type: string}
+        detail: {type: object, additionalProperties: true}
+        created_at: {type: string, format: date-time}
+        actor_id: {type: string, format: uuid, nullable: true, description: Who acted, when that was not the owner (another user or an administrator). Null means the owner did it.}
+        actor_name: {type: string, nullable: true}
+        admin_action: {type: boolean, description: True for an action an administrator took on someone else's data.}
+    AdminActivityEntry:
+      allOf:
+        - $ref: "#/components/schemas/ActivityEntry"
+        - type: object
+          properties:
+            owner_id: {type: string, format: uuid, description: Whose data the entry concerns.}
+            owner_name: {type: string}
+    AdminActivityList:
+      type: object
+      required: [entries, next_before]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminActivityEntry"
+        next_before: {type: integer, format: int64, description: Cursor for the next page; 0 when there is none.}
+    Connection:
+      type: object
+      required: [status, active_sessions, open_sessions, active_devices, devices]
+      properties:
+        status: {type: string, enum: [connected, disconnected]}
+        last_seen_at: {type: string, format: date-time, nullable: true}
+        active_sessions: {type: integer, description: Web sessions used within `PRESENCE_WEB_IDLE`.}
+        open_sessions: {type: integer, description: Unexpired web sessions.}
+        active_devices: {type: integer, description: Desktop devices holding an open sync connection now.}
+        devices: {type: integer, description: Registered desktop devices.}
+    AdminUser:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          required: [connection, storage]
+          properties:
+            connection:
+              $ref: "#/components/schemas/Connection"
+            storage:
+              $ref: "#/components/schemas/Usage"
+            last_activity_at: {type: string, format: date-time, nullable: true}
+    AdminUsersResponse:
+      type: object
+      required: [users]
+      properties:
+        users:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminUser"
+    AdminUserDetail:
+      type: object
+      properties:
+        user:
+          $ref: "#/components/schemas/AdminUser"
+        sessions:
+          type: array
+          description: Unexpired web sessions. Tokens are never exposed.
+          items:
+            type: object
+            properties:
+              id: {type: string, format: uuid}
+              created_at: {type: string, format: date-time}
+              last_seen_at: {type: string, format: date-time}
+              expires_at: {type: string, format: date-time}
+              user_agent: {type: string}
+              ip_address: {type: string}
+              active: {type: boolean}
+        devices:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, format: uuid}
+              name: {type: string}
+              platform: {type: string}
+              client_version: {type: string}
+              created_at: {type: string, format: date-time}
+              last_seen_at: {type: string, format: date-time, nullable: true}
+              active: {type: boolean, description: Holds an open sync connection now.}
+        recent_activity:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminActivityEntry"
+    ActivityList:
+      type: object
+      properties:
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/ActivityEntry"}
+        next_before: {type: integer, description: "Pass as `before` for the next page; 0 when there is none"}
+    PublicShare:
+      type: object
+      properties:
+        requires_password: {type: boolean}
+        unlocked: {type: boolean}
+        allow_download: {type: boolean}
+        expires_at: {type: string, format: date-time, nullable: true}
+        file:
+          type: object
+          description: Present only when unlocked. Contains no identifiers.
+          properties:
+            name: {type: string}
+            size_bytes: {type: integer, format: int64}
+            mime_type: {type: string}
+            category: {type: string}
+    UnlockRequest:
+      type: object
+      required: [password]
+      properties:
+        password: {type: string}
+    UploadSession:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [file, version]}
+        status: {type: string, enum: [active, completing, completed, aborted, failed]}
+        name: {type: string}
+        size: {type: integer, format: int64}
+        offset: {type: integer, format: int64, description: Bytes safely stored; resume from here}
+        sha256: {type: string}
+        owner_id: {type: string, format: uuid}
+        folder_id: {type: string, format: uuid, nullable: true}
+        file_id: {type: string, format: uuid}
+        result_file_id: {type: string, format: uuid}
+        error: {type: string, description: Code of the last failed completion attempt}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        max_chunk_bytes: {type: integer, format: int64}
+    UploadEnvelope:
+      type: object
+      properties:
+        upload: {$ref: "#/components/schemas/UploadSession"}
+    AuditEntry:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        at: {type: string, format: date-time}
+        event: {type: string, example: auth.login}
+        success: {type: boolean}
+        actor_id: {type: string, format: uuid, nullable: true}
+        actor_label: {type: string}
+        target_user_id: {type: string, format: uuid, nullable: true}
+        ip: {type: string}
+        detail: {type: object, additionalProperties: true}

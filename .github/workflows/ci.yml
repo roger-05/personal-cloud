@@ -1,0 +1,83 @@
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_PASSWORD: test}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: backend/go.mod, cache-dependency-path: backend/go.sum}
+      - run: test -z "$(gofmt -l backend)"
+      - run: cd backend && go vet ./... && go test -race -count=1 -timeout 20m ./...
+      - name: Backup and restore (real server, encrypted files)
+        run: infrastructure/scripts/test-backup-restore.sh
+      - name: Performance
+        run: cd backend && PC_PERF=1 go test -count=1 -run TestPerformance -v ./internal/server/
+
+  desktop:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_PASSWORD: test}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: backend/go.mod, cache-dependency-path: "desktop/go.sum\nbackend/go.sum"}
+      - run: test -z "$(gofmt -l desktop)"
+      - run: cd desktop && go vet ./... && go test -race -count=1 ./internal/...
+      - name: End-to-end (real server, real clients)
+        run: cd desktop && go test -count=1 -timeout 25m ./e2e/
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json}
+      - run: cd frontend && npm ci && npm run typecheck && npm test && npm run build
+      - run: cd frontend && npm audit --omit=dev --audit-level=high
+
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: backend/go.mod}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: pip install pyyaml
+      - run: cd frontend && npm ci
+      - run: sudo apt-get install -y shellcheck
+      - run: shellcheck -S warning install.sh pc tests/*.sh infrastructure/scripts/*.sh
+      - run: python3 tests/api-spec-check.py
+      - run: python3 tests/license-audit.py
+      - run: tests/install-test.sh
+
+  install:
+    name: clean install, update, backup, restore (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/install-test.sh --docker

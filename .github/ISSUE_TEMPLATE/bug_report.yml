@@ -1,0 +1,24 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: "What did you do, what did you expect, what happened instead?"}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Version, description: "Release tag or commit"}
+    validations: {required: true}
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options: [Install / update, Web app, Desktop client, Backup / restore, Documentation, Other]
+    validations: {required: true}
+  - type: input
+    id: os
+    attributes: {label: "Operating system and Docker version"}
+  - type: textarea
+    id: logs
+    attributes: {label: "Output of ./pc status and ./pc logs", description: "Remove private data first.", render: shell}
