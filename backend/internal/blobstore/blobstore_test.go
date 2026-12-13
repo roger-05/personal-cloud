@@ -177,10 +177,18 @@ func TestOpenRejectsUnwritableOrRelativeRoot(t *testing.T) {
 		t.Skip("root ignores directory permissions")
 	}
 	dir := filepath.Join(t.TempDir(), "ro")
-	if err := os.MkdirAll(filepath.Join(dir, "objects"), 0o500); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{"objects", "tmp"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_ = os.MkdirAll(filepath.Join(dir, "tmp"), 0o500)
+	for _, d := range []string{"tmp", "objects"} {
+		p := filepath.Join(dir, d)
+		if err := os.Chmod(p, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o700) })
+	}
 	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "not writable") {
 		t.Errorf("expected a clear 'not writable' error, got %v", err)
 	}
