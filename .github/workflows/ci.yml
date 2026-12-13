@@ -28,8 +28,13 @@ jobs:
       - run: cd backend && go vet ./... && go test -race -count=1 -timeout 20m ./...
       - name: Backup and restore (real server, encrypted files)
         run: |
-          sudo apt-get install -y postgresql-client-16
-          export PATH=/usr/lib/postgresql/16/bin:$PATH   # must match the postgres:16 service
+          # Dumps only restore on a server of the same major version as pg_dump, so start
+          # a throwaway server matching whatever client tools this runner has.
+          V=$(pg_dump --version | grep -oE '[0-9]+' | head -n1)
+          docker run -d --name pc-backup-db -e POSTGRES_PASSWORD=test -p 5433:5432 "postgres:${V}-alpine"
+          for _ in $(seq 1 60); do pg_isready -q -h 127.0.0.1 -p 5433 && break; sleep 1; done
+          pg_isready -h 127.0.0.1 -p 5433
+          export TEST_DATABASE_URL='postgres://postgres:test@127.0.0.1:5433/postgres?sslmode=disable'
           infrastructure/scripts/test-backup-restore.sh
       - name: Performance
         run: cd backend && PC_PERF=1 go test -count=1 -run TestPerformance -v ./internal/server/
