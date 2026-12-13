@@ -4,7 +4,7 @@ The first account is the administrator. Open **Admin** in the web app.
 
 ## Users
 
-- **Add user**: name, email, password. Works even when public sign-up is closed. Tell them the password. There is no password change or reset feature yet (see Known limitations).
+- **Add user**: name, email, password. Works even when public sign-up is closed.
 - **Disable** a user: signs them out everywhere and revokes their desktop devices. You cannot disable yourself or the last administrator.
 - **Storage limit** per user, or back to the default (`USER_QUOTA`).
 - **Revoke sessions / devices** if a laptop is lost.
@@ -48,8 +48,8 @@ Optional, chosen at install. It encrypts file contents on the disk, so a stolen 
 
 The Admin page shows storage health, activity, and the audit log (sign-ins, blocked requests, admin actions). `./pc logs` shows server logs. `infrastructure/scripts/check-exposure.sh` confirms no extra ports are published.
 
-## Known limitations
+## Known limitations / Future Updates
 
-- Users cannot change their own password and administrators cannot reset it. A forgotten or leaked password means disabling the account and creating a new one (with a different email address).
-- Everyone with an account can read every file (see above). There are no private folders.
-- No end-to-end encryption, no two-factor sign-in, no email (so no password-reset mail).
+- Users cannot change their own password and administrators cannot reset it (WILL ADD)
+- Everyone with an account can read every file (see above). There are no private folders (WILL ADD)
+- No end-to-end encryption, no two-factor sign-in, no email (so no password-reset mail) (MIGHT ADD)

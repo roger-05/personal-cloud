@@ -47,4 +47,4 @@ The password is never stored. For scripts use `--password-stdin` or `PCSYNC_PASS
 
 ## Limits
 
-Not synced: symlinks, permissions, original modification times. File names Windows cannot hold (`:` `?` reserved names) are reported as errors. `A.txt` and `a.txt` in one folder count as the same name. The Windows build is cross-compiled and was not run on Windows during testing.
+NOT TESTED ON WINDOWS YET
