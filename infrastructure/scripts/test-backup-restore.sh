@@ -63,6 +63,11 @@ check "dedup: 3 files, 2 stored objects" test "$OBJS" -eq 2
 check "no plaintext marker on disk" bash -c "! grep -rq DISASTER-RECOVERY-MARKER '$STORAGE_DIR'"
 stop_server
 
+echo "== a PostgreSQL client newer than the server is refused up front"
+mkdir -p "$T/fakebin"; printf '#!/bin/sh\necho "pg_dump (PostgreSQL) 99.0"\n' > "$T/fakebin/pg_dump"; chmod +x "$T/fakebin/pg_dump"
+if PATH="$T/fakebin:$PATH" "$ROOT/infrastructure/scripts/pc-backup.sh" --direct --out "$T/mismatch" >"$T/mismatch.log" 2>&1; then bad "mismatched client accepted"; else
+  grep -q "Install postgresql-client" "$T/mismatch.log" && ok "mismatched client refused with a clear message" || bad "refusal message missing"
+fi
 echo "== backup (encrypted archive, includes keys)"
 echo "a long backup passphrase for the test" > "$T/pass"; chmod 600 "$T/pass"
 "$ROOT/infrastructure/scripts/pc-backup.sh" --direct --env-file "$T/.env" --out "$T/backups" --passphrase-file "$T/pass" >"$T/backup.log" 2>&1 || { cat "$T/backup.log"; bad "backup failed"; }

@@ -27,7 +27,10 @@ jobs:
       - run: test -z "$(gofmt -l backend)"
       - run: cd backend && go vet ./... && go test -race -count=1 -timeout 20m ./...
       - name: Backup and restore (real server, encrypted files)
-        run: infrastructure/scripts/test-backup-restore.sh
+        run: |
+          sudo apt-get install -y postgresql-client-16
+          export PATH=/usr/lib/postgresql/16/bin:$PATH   # must match the postgres:16 service
+          infrastructure/scripts/test-backup-restore.sh
       - name: Performance
         run: cd backend && PC_PERF=1 go test -count=1 -run TestPerformance -v ./internal/server/
 

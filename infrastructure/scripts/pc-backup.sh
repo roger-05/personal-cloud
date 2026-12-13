@@ -51,6 +51,7 @@ if [[ "$PC_MODE" == docker ]]; then
   [[ "$SECRETS_DIR" = /* ]] || SECRETS_DIR="$PC_ROOT/${SECRETS_DIR#./}"
 else
   : "${DATABASE_URL:?direct mode needs DATABASE_URL}"; : "${STORAGE_DIR:?direct mode needs STORAGE_DIR}"
+  check_pg_client
   STORAGE="$STORAGE_DIR"; SECRETS_DIR=""   # direct mode backs up the one key file named by ENCRYPTION_KEY_FILE
 fi
 [[ -d "$STORAGE/objects" ]] || die "no object store at $STORAGE/objects"

@@ -48,6 +48,7 @@ if [[ "$PC_MODE" == docker ]]; then
   PC_UID="$(env_get "$ENVFILE" PC_UID)"; PC_GID="$(env_get "$ENVFILE" PC_GID)"
 else
   : "${DATABASE_URL:?direct mode needs DATABASE_URL}"; : "${STORAGE_DIR:?direct mode needs STORAGE_DIR}"
+  check_pg_client
   STORAGE="$STORAGE_DIR"; PC_UID=""; PC_GID=""
   # Keys go back to where the server will look for them.
   if [[ -n "${ENCRYPTION_KEY_FILE:-}" ]]; then SECRETS_DIR="$(dirname "$ENCRYPTION_KEY_FILE")"; else SECRETS_DIR=""; fi

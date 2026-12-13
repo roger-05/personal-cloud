@@ -29,6 +29,17 @@ pg() {
   fi
 }
 
+# Direct mode uses the tools on this computer. A dump made by newer tools may not restore on an
+# older server, so the major versions must match. (Docker mode uses the db container's own tools.)
+check_pg_client() {
+  [[ "$PC_MODE" == direct ]] || return 0
+  local c s
+  c="$(pg_dump --version | grep -oE '[0-9]+' | head -n1)"
+  s="$(psql "$DATABASE_URL" -Atc 'SHOW server_version_num' 2>/dev/null | tr -d '[:space:]')"
+  [[ -n "$c" && -n "$s" ]] || die "cannot work out the PostgreSQL versions (is DATABASE_URL reachable?)"
+  (( s / 10000 == c )) || die "pg_dump/pg_restore are version $c but the server is version $((s / 10000)). Install postgresql-client-$((s / 10000)) and put it first in PATH. Nothing was changed."
+}
+
 # pg_dump/pg_restore/psql need the database name in docker mode, a URL in direct mode.
 pg_target() { if [[ "$PC_MODE" == docker ]]; then echo "-d $PC_DB_NAME"; else echo "-d $DATABASE_URL"; fi; }
 
