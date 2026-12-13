@@ -21,11 +21,11 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/api"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/config"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/control"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/engine"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/state"
+	"github.com/roger-05/personal-cloud/desktop/internal/api"
+	"github.com/roger-05/personal-cloud/desktop/internal/config"
+	"github.com/roger-05/personal-cloud/desktop/internal/control"
+	"github.com/roger-05/personal-cloud/desktop/internal/engine"
+	"github.com/roger-05/personal-cloud/desktop/internal/state"
 )
 
 // version is set at build time: -ldflags "-X main.version=1.2.3".

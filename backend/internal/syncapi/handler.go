@@ -16,10 +16,10 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/auth"
-	"github.com/personal-cloud/personal-cloud/backend/internal/files"
-	"github.com/personal-cloud/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/auth"
+	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/httpx"
 )
 
 const (

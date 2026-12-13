@@ -5,13 +5,13 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobstore"
+	"github.com/roger-05/personal-cloud/backend/internal/blobstore"
 	"io"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
 )
 
 // Preview limits.
@@ -37,6 +37,58 @@ var inlineImages = map[string]bool{
 	"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/bmp": true,
 }
 
+type mediaInfo struct{ kind, mime string }
+
+// Audio and video that at least one mainstream browser can play. The type sent to the browser comes from these tables,
+// never from stored metadata.
+var mediaByExt = map[string]mediaInfo{
+	"mp3": {"audio", "audio/mpeg"}, "m4a": {"audio", "audio/mp4"}, "aac": {"audio", "audio/aac"}, "flac": {"audio", "audio/flac"},
+	"wav": {"audio", "audio/wav"}, "ogg": {"audio", "audio/ogg"}, "oga": {"audio", "audio/ogg"}, "opus": {"audio", "audio/ogg"},
+	"weba": {"audio", "audio/webm"},
+	"mp4":  {"video", "video/mp4"}, "m4v": {"video", "video/mp4"}, "mov": {"video", "video/quicktime"},
+	"webm": {"video", "video/webm"}, "ogv": {"video", "video/ogg"}, "mkv": {"video", "video/x-matroska"},
+}
+
+var mediaByMIME = map[string]mediaInfo{
+	"audio/mpeg": {"audio", "audio/mpeg"}, "audio/wav": {"audio", "audio/wav"}, "audio/wave": {"audio", "audio/wav"},
+	"audio/x-wav": {"audio", "audio/wav"}, "audio/ogg": {"audio", "audio/ogg"}, "application/ogg": {"audio", "audio/ogg"},
+	"audio/mp4": {"audio", "audio/mp4"}, "audio/aac": {"audio", "audio/aac"}, "audio/flac": {"audio", "audio/flac"},
+	"video/mp4": {"video", "video/mp4"}, "video/webm": {"video", "video/webm"}, "video/ogg": {"video", "video/ogg"},
+	"video/quicktime": {"video", "video/quicktime"},
+}
+
+// mediaOf says whether a file is playable media. The extension decides first (it tells audio-only m4a from mp4),
+// then the detected type.
+func mediaOf(mime, name string) mediaInfo {
+	if m, ok := mediaByExt[extOf(name)]; ok {
+		return m
+	}
+	return mediaByMIME[mime]
+}
+
+// hasMediaSignature checks the container header, so a file is only played as what its bytes say it is.
+func hasMediaSignature(served string, h []byte) bool {
+	at := func(off int, s string) bool { return len(h) >= off+len(s) && string(h[off:off+len(s)]) == s }
+	sync := func(mask byte, want byte) bool { return len(h) >= 2 && h[0] == 0xFF && h[1]&mask == want }
+	switch served {
+	case "audio/mpeg":
+		return at(0, "ID3") || sync(0xE0, 0xE0)
+	case "audio/aac":
+		return at(0, "ID3") || sync(0xF6, 0xF0)
+	case "audio/flac":
+		return at(0, "fLaC")
+	case "audio/wav":
+		return at(0, "RIFF") && at(8, "WAVE")
+	case "audio/ogg", "video/ogg":
+		return at(0, "OggS")
+	case "audio/webm", "video/webm", "video/x-matroska":
+		return at(0, "\x1a\x45\xdf\xa3")
+	case "audio/mp4", "video/mp4", "video/quicktime":
+		return at(4, "ftyp")
+	}
+	return false
+}
+
 func isTextual(mime, name string) bool {
 	ext := extOf(name)
 	if ext == "csv" || ext == "tsv" {
@@ -54,6 +106,8 @@ func previewKind(mime, name string) string {
 		return "image"
 	case mime == "application/pdf":
 		return "pdf"
+	case mediaOf(mime, name).kind != "":
+		return mediaOf(mime, name).kind
 	case ext == "docx" || ext == "odt":
 		return "document"
 	case isTextual(mime, name):
@@ -74,7 +128,8 @@ func sniffHead(h blobstore.Blob) ([]byte, error) {
 // OpenInline opens f for inline display.
 func (s *Service) OpenInline(f File) (blobstore.Blob, string, error) {
 	kind := previewKind(f.MimeType, f.Name)
-	if kind != "image" && kind != "pdf" {
+	media := kind == "audio" || kind == "video"
+	if kind != "image" && kind != "pdf" && !media {
 		return nil, "", apperror.New(http.StatusUnsupportedMediaType, "not_previewable", "This file type cannot be previewed inline")
 	}
 	h, err := s.OpenBlob(f)
@@ -85,6 +140,15 @@ func (s *Service) OpenInline(f File) (blobstore.Blob, string, error) {
 	if err != nil {
 		h.Close()
 		return nil, "", apperror.Internal(err)
+	}
+	if media {
+		served := mediaOf(f.MimeType, f.Name).mime
+		if !hasMediaSignature(served, head) {
+			h.Close()
+			s.log.Warn("file content does not match its media type; refusing inline playback", "file_id", f.ID)
+			return nil, "", apperror.New(http.StatusUnsupportedMediaType, "not_previewable", "This file type cannot be previewed inline")
+		}
+		return h, served, nil
 	}
 	sniffed := bareType(http.DetectContentType(head))
 	if sniffed != f.MimeType {
@@ -109,6 +173,16 @@ func (s *Service) PreviewOf(f File) (Preview, error) {
 		return Preview{}, err
 	}
 	defer h.Close()
+
+	if p.Kind == "audio" || p.Kind == "video" {
+		m := mediaOf(f.MimeType, f.Name)
+		head, err := sniffHead(h)
+		if err != nil || !hasMediaSignature(m.mime, head) {
+			return none("unsupported_type")
+		}
+		p.Supported, p.MimeType = true, m.mime
+		return p, nil
+	}
 
 	if p.Kind == "image" || p.Kind == "pdf" {
 		// Only advertise what OpenInline will actually serve.

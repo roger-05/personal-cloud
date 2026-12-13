@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/state"
+	"github.com/roger-05/personal-cloud/desktop/internal/state"
 )
 
 // RemoteItem is a live item on the server with its path resolved.

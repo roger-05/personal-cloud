@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/engine"
+	"github.com/roger-05/personal-cloud/desktop/internal/engine"
 )
 
 func TestAnUnmountedOrReplacedFolderIsNeverReadAsMassDeletion(t *testing.T) {

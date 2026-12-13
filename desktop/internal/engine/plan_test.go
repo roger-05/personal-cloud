@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/state"
+	"github.com/roger-05/personal-cloud/desktop/internal/state"
 )
 
 func lf(path, sha string) LocalItem {

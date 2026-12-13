@@ -24,6 +24,9 @@ lan_ip() {
   ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1);exit}}' ||
     ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}'
 }
+wg_ip() { # address of the first WireGuard interface on this computer (needs no root)
+  ip -4 -o addr show type wireguard 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4; exit}'
+}
 rand() { openssl rand -hex "$1" 2>/dev/null || head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
 if [[ $CONFIG_ONLY -eq 0 ]]; then
@@ -51,10 +54,11 @@ if [[ -z "${PC_ACCESS:-}" && -z "${PC_YES:-}" && -t 0 ]]; then
   echo "Who should be able to reach it?"
   echo "  1) Only this computer"
   echo "  2) Devices on my home network"
-  echo "  3) My devices anywhere, using Tailscale (free, needs Tailscale installed)"
-  echo "  4) A web address with HTTPS (needs a domain name pointing here)"
+  echo "  3) My devices anywhere, using Tailscale (free account, easiest; needs Tailscale installed)"
+  echo "  4) My devices anywhere, using WireGuard (no account; you set up the tunnel first, see docs/remote-access.md)"
+  echo "  5) A web address with HTTPS (needs a domain name pointing here)"
   PC_CHOICE=""; ask PC_CHOICE "Choose" 1
-  case "$PC_CHOICE" in 1) PC_ACCESS=local;; 2) PC_ACCESS=lan;; 3) PC_ACCESS=tailscale;; 4) PC_ACCESS=https;; *) die "choose 1-4";; esac
+  case "$PC_CHOICE" in 1) PC_ACCESS=local;; 2) PC_ACCESS=lan;; 3) PC_ACCESS=tailscale;; 4) PC_ACCESS=wireguard;; 5) PC_ACCESS=https;; *) die "choose 1-5";; esac
 fi
 PC_ACCESS="${PC_ACCESS:-local}"
 PORT="${PC_FRONTEND_PORT:-3000}"; BACKEND_PORT="${PC_BACKEND_PORT:-8080}"
@@ -75,11 +79,18 @@ case "$PC_ACCESS" in
     BIND="$PC_IP"; ORIGIN="http://$PC_IP:$PORT"; SECURE=false; EXTRA="http://localhost:$PORT"
     ask PC_EXTRA_ORIGIN "Another address you will type (e.g. http://myserver.tailnet.ts.net:3000), or blank" ""
     [[ -z "$PC_EXTRA_ORIGIN" ]] || EXTRA="$EXTRA,$PC_EXTRA_ORIGIN" ;;
+  wireguard)
+    ip="$(wg_ip || true)"; ask PC_IP "WireGuard address of this computer (the tunnel must be set up and running)" "${ip:-10.8.0.1}"
+    [[ "$PC_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "'$PC_IP' is not a WireGuard IP (run: ip -4 addr show type wireguard)."
+    BIND="$PC_IP"; ORIGIN="http://$PC_IP:$PORT"; SECURE=false; EXTRA="http://localhost:$PORT"
+    ask PC_EXTRA_ORIGIN "Another address you will type (e.g. http://cloud.home:3000), or blank" ""
+    [[ -z "$PC_EXTRA_ORIGIN" ]] || EXTRA="$EXTRA,$PC_EXTRA_ORIGIN"
+    echo "Note: plain HTTP, protected by the WireGuard tunnel. Only devices in the tunnel can reach it." ;;
   https)
     ask PC_DOMAIN "Domain name (e.g. cloud.example.com)" ""; [[ -n "$PC_DOMAIN" ]] || die "A domain name is required."
     ask PC_TLS "Email for Let's Encrypt certificates (or 'internal' for a private certificate)" "internal"
     DOMAIN="$PC_DOMAIN"; TLS="$PC_TLS"; ORIGIN="https://$DOMAIN"; PROFILE=https ;;
-  *) die "PC_ACCESS must be local, lan, tailscale or https." ;;
+  *) die "PC_ACCESS must be local, lan, tailscale, wireguard or https." ;;
 esac
 
 echo; echo "Everyone with an account can view and download all files here (only owners and admins can change them)."

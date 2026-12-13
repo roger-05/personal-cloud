@@ -8,9 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/activity"
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/auth"
+	"github.com/roger-05/personal-cloud/backend/internal/activity"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/auth"
 )
 
 // Actor is the signed-in user as the policy sees them.

@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/engine"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/state"
+	"github.com/roger-05/personal-cloud/desktop/internal/engine"
+	"github.com/roger-05/personal-cloud/desktop/internal/state"
 )
 
 type info struct {

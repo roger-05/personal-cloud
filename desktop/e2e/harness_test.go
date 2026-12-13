@@ -27,9 +27,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/api"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/engine"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/state"
+	"github.com/roger-05/personal-cloud/desktop/internal/api"
+	"github.com/roger-05/personal-cloud/desktop/internal/engine"
+	"github.com/roger-05/personal-cloud/desktop/internal/state"
 )
 
 var (

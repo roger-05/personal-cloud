@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/config"
+	"github.com/roger-05/personal-cloud/backend/internal/config"
 )
 
 type pinger struct{ err error }

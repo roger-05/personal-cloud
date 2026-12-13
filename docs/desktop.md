@@ -16,7 +16,7 @@ pcsync run          # keep it running
 pcsync status       # from another terminal
 ```
 
-`login` asks for your password once, registers this computer as a device, and stores only a device token. Use the same address you use in the browser. Over plain `http://` outside localhost add `--allow-insecure`; for a private HTTPS certificate add `--ca-cert FILE`.
+`login` asks for your password once, registers this computer as a device, and stores only a device token. Use the same address you use in the browser. Over plain `http://` outside localhost add `--allow-insecure` (appropriate inside a [Tailscale or WireGuard](remote-access.md) tunnel); for a private HTTPS certificate add `--ca-cert FILE`.
 
 | Command | Does |
 |---|---|

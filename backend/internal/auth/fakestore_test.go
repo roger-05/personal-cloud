@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/user"
+	"github.com/roger-05/personal-cloud/backend/internal/user"
 )
 
 // fakeStore is an in-memory Store that mirrors the semantics the PostgreSQL
@@ -77,6 +77,38 @@ func (f *fakeStore) ListUsers(context.Context) ([]user.User, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+func (f *fakeStore) UpdateDisplayName(_ context.Context, userID, name string) (user.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.users[userID]
+	if !ok {
+		return user.User{}, ErrNotFound
+	}
+	u.DisplayName = name
+	f.users[userID] = u
+	u.PasswordHash = ""
+	return u, nil
+}
+
+func (f *fakeStore) ChangePassword(_ context.Context, userID, passwordHash string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.users[userID]
+	if !ok {
+		return 0, ErrNotFound
+	}
+	u.PasswordHash = passwordHash
+	f.users[userID] = u
+	var n int64
+	for k, s := range f.sessions {
+		if s.UserID == userID {
+			delete(f.sessions, k)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (f *fakeStore) CreateSession(_ context.Context, s Session) error {

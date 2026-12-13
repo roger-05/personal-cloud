@@ -20,8 +20,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobcrypt"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/blobcrypt"
 )
 
 // ErrChecksumMismatch means received bytes do not hash to the declared SHA-256.

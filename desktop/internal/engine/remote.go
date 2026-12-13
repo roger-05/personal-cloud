@@ -6,8 +6,8 @@ import (
 	"path"
 	"strconv"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/api"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/state"
+	"github.com/roger-05/personal-cloud/desktop/internal/api"
+	"github.com/roger-05/personal-cloud/desktop/internal/state"
 )
 
 const feedPage = 1000

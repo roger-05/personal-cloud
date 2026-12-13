@@ -36,9 +36,12 @@ To use different host ports, set `PC_FRONTEND_PORT` and/or `PC_BACKEND_PORT` bef
 1. **Only this computer**: `http://localhost:3000`.
 2. **Devices on my home network**: binds to this computer's network address. Plain HTTP, so use only on a network you trust. Give the computer a fixed address in your router.
 3. **Tailscale**: install [Tailscale](https://tailscale.com) on the server and your devices; the installer uses the server's Tailscale address. Free, nothing is exposed to the internet. To also use a name such as `http://myserver.tailnet.ts.net:3000`, add it to `APP_ALLOWED_ORIGINS` in `.env`.
-4. **HTTPS with a domain**: needs a domain pointing at this machine and ports 80/443 open. Caddy gets the certificate. Enter an email for Let's Encrypt, or `internal` for a private certificate.
+4. **WireGuard**: no account needed, but you set up the tunnel first and forward one UDP port on your router. The installer uses the server's WireGuard address.
+5. **HTTPS with a domain**: needs a domain pointing at this machine and ports 80/443 open. Caddy gets the certificate. Enter an email for Let's Encrypt, or `internal` for a private certificate.
 
 `APP_ORIGIN` must be exactly what you type in the browser. If you reach the server another way, add that address to `APP_ALLOWED_ORIGINS`, then run `docker compose up -d`.
+
+Step-by-step setup for options 3 and 4 is in [Remote access](remote-access.md).
 
 ## Everyday commands
 

@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/audit"
-	"github.com/personal-cloud/personal-cloud/backend/internal/httpx"
-	"github.com/personal-cloud/personal-cloud/backend/internal/user"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/audit"
+	"github.com/roger-05/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/user"
 )
 
 // CookieConfig controls the session cookie.
@@ -126,6 +126,54 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) error {
 		return errUnauthenticated
 	}
 	httpx.WriteJSON(w, http.StatusOK, userResponse{User: u})
+	return nil
+}
+
+type updateProfileRequest struct {
+	DisplayName string `json:"display_name"`
+}
+
+// UpdateMe changes the signed-in user's display name.
+func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) error {
+	u, ok := UserFromContext(r.Context())
+	if !ok {
+		return errUnauthenticated
+	}
+	var req updateProfileRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	updated, err := h.svc.UpdateDisplayName(r.Context(), u.ID, req.DisplayName)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, userResponse{User: updated})
+	return nil
+}
+
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+// ChangePassword lets a signed-in user replace their own password.
+func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) error {
+	u, ok := UserFromContext(r.Context())
+	if !ok {
+		return errUnauthenticated
+	}
+	var req changePasswordRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	res, others, err := h.svc.ChangePassword(r.Context(), u, req.CurrentPassword, req.NewPassword, clientMeta(r))
+	if err != nil {
+		h.rec(r, audit.Event{Name: audit.AuthPasswordChanged, ActorID: u.ID, ActorLabel: u.Email, Detail: map[string]any{"reason": errCode(err)}})
+		return err
+	}
+	h.rec(r, audit.Event{Name: audit.AuthPasswordChanged, Success: true, ActorID: u.ID, ActorLabel: u.Email, Detail: map[string]any{"other_sessions_ended": others}})
+	h.setSessionCookie(w, res)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"user": res.User, "other_sessions_ended": others})
 	return nil
 }
 

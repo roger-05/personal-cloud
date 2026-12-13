@@ -19,6 +19,7 @@ const (
 	AuthLogin           = "auth.login"
 	AuthLogout          = "auth.logout"
 	AuthRegister        = "auth.register"
+	AuthPasswordChanged = "auth.password_changed"
 	SecurityRateLimited = "security.rate_limited"
 	SecurityOrigin      = "security.origin_blocked"
 	AdminUserEnabled    = "admin.user_enabled"

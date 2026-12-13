@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/api"
+	"github.com/roger-05/personal-cloud/desktop/internal/api"
 )
 
 func pair(t *testing.T) (*server, *account, *device, *device) {

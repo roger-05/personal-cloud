@@ -13,16 +13,16 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/activity"
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/audit"
-	"github.com/personal-cloud/personal-cloud/backend/internal/auth"
-	"github.com/personal-cloud/personal-cloud/backend/internal/files"
-	"github.com/personal-cloud/personal-cloud/backend/internal/httpx"
-	"github.com/personal-cloud/personal-cloud/backend/internal/objstore"
-	"github.com/personal-cloud/personal-cloud/backend/internal/presence"
-	"github.com/personal-cloud/personal-cloud/backend/internal/syncapi"
-	"github.com/personal-cloud/personal-cloud/backend/internal/user"
+	"github.com/roger-05/personal-cloud/backend/internal/activity"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/audit"
+	"github.com/roger-05/personal-cloud/backend/internal/auth"
+	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/objstore"
+	"github.com/roger-05/personal-cloud/backend/internal/presence"
+	"github.com/roger-05/personal-cloud/backend/internal/syncapi"
+	"github.com/roger-05/personal-cloud/backend/internal/user"
 )
 
 type Handler struct {

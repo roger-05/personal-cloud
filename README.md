@@ -24,7 +24,7 @@ Daily use: `./pc start | stop | status | logs | backup | update`
 
 ## Docs
 
-[Install](docs/install.md) · [Administrator](docs/admin.md) · [Users](docs/user.md) · [Desktop client](docs/desktop.md) · [Backup and recovery](docs/backup.md) · [Troubleshooting](docs/troubleshooting.md) · [API](docs/api.md) · [Contributing](CONTRIBUTING.md)
+[Install](docs/install.md) · [Administrator](docs/admin.md) · [Users](docs/user.md) · [Desktop client](docs/desktop.md) · [Remote access](docs/remote-access.md) · [Backup and recovery](docs/backup.md) · [Troubleshooting](docs/troubleshooting.md) · [API](docs/api.md) · [Contributing](CONTRIBUTING.md)
 
 ## Good to know
 

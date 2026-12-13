@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/api"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/state"
+	"github.com/roger-05/personal-cloud/desktop/internal/api"
+	"github.com/roger-05/personal-cloud/desktop/internal/state"
 )
 
 func shaHex(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }

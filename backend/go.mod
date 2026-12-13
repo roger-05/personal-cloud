@@ -1,4 +1,4 @@
-module github.com/personal-cloud/personal-cloud/backend
+module github.com/roger-05/personal-cloud/backend
 
 go 1.23
 

@@ -42,7 +42,7 @@ Optional, chosen at install. It encrypts file contents on the disk, so a stolen 
 - Passwords are hashed with Argon2id; sign-in attempts are rate limited and audited.
 - State-changing requests are accepted only from the configured origins.
 - Containers run unprivileged with all extra capabilities dropped.
-- For anything beyond your home network use HTTPS (Caddy option) or Tailscale.
+- For anything beyond your home network use HTTPS (Caddy option), Tailscale or WireGuard (see [Remote access](remote-access.md)).
 
 ## Monitoring
 
@@ -50,6 +50,6 @@ The Admin page shows storage health, activity, and the audit log (sign-ins, bloc
 
 ## Known limitations / Future Updates
 
-- Users cannot change their own password and administrators cannot reset it (WILL ADD)
+- Administrators cannot reset another user's password (WILL ADD)
 - Everyone with an account can read every file (see above). There are no private folders (WILL ADD)
 - No end-to-end encryption, no two-factor sign-in, no email (so no password-reset mail) (MIGHT ADD)

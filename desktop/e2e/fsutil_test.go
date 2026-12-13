@@ -3,7 +3,7 @@ package e2e
 import (
 	"testing"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/state"
+	"github.com/roger-05/personal-cloud/desktop/internal/state"
 	"io/fs"
 	"os"
 	"path/filepath"

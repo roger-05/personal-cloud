@@ -32,3 +32,4 @@ secrets/*
 !secrets/.gitkeep
 backups/
 dist/
+frontend/public/pdfjs/

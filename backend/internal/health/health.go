@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/httpx"
 )
 
 // Pinger is satisfied by *pgxpool.Pool.

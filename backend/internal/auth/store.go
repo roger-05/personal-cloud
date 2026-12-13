@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/user"
+	"github.com/roger-05/personal-cloud/backend/internal/user"
 )
 
 var (
@@ -40,6 +40,10 @@ type Store interface {
 	GetUserByEmail(ctx context.Context, email string) (user.User, error)
 	ListUsers(ctx context.Context) ([]user.User, error)
 	HasUsers(ctx context.Context) (bool, error)
+
+	UpdateDisplayName(ctx context.Context, userID, name string) (user.User, error)
+	// ChangePassword replaces the password hash and deletes all of the user's sessions in one transaction.
+	ChangePassword(ctx context.Context, userID, passwordHash string) (revoked int64, err error)
 
 	CreateSession(ctx context.Context, s Session) error
 
@@ -222,6 +226,40 @@ func (s *PostgresStore) DeleteExpiredSessions(ctx context.Context, now time.Time
 		return 0, fmt.Errorf("delete expired sessions: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+func (s *PostgresStore) UpdateDisplayName(ctx context.Context, userID, name string) (user.User, error) {
+	u, err := scanUser(s.pool.QueryRow(ctx, `UPDATE users SET display_name = $2, updated_at = now() WHERE id = $1::uuid RETURNING `+userColumns, userID, name))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return user.User{}, ErrNotFound
+	}
+	if err != nil {
+		return user.User{}, fmt.Errorf("update display name: %w", err)
+	}
+	return u, nil
+}
+
+func (s *PostgresStore) ChangePassword(ctx context.Context, userID, passwordHash string) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1::uuid`, userID, passwordHash)
+	if err != nil {
+		return 0, fmt.Errorf("update password: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, ErrNotFound
+	}
+	del, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1::uuid`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("delete sessions: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return del.RowsAffected(), nil
 }
 
 func (s *PostgresStore) DeleteUserSessions(ctx context.Context, userID string) (int64, error) {

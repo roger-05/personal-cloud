@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/activity"
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobcrypt"
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobstore"
+	"github.com/roger-05/personal-cloud/backend/internal/activity"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/blobcrypt"
+	"github.com/roger-05/personal-cloud/backend/internal/blobstore"
 )
 
 const uploadSlack = 64 << 10

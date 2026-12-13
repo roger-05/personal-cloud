@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/activity"
+	"github.com/roger-05/personal-cloud/backend/internal/activity"
 )
 
 // Folder is a directory node.

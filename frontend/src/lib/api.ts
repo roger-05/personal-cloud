@@ -11,6 +11,16 @@ export interface User {
   created_at: string;
 }
 
+export interface MyDevice {
+  id: string;
+  name: string;
+  platform: string;
+  client_version: string;
+  created_at: string;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+}
+
 export interface FolderItem {
   id: string;
   parent_id: string | null;
@@ -145,7 +155,7 @@ export interface Share {
 }
 
 export interface Preview {
-  kind: 'image' | 'pdf' | 'text' | 'document' | 'none';
+  kind: 'image' | 'pdf' | 'audio' | 'video' | 'text' | 'document' | 'none';
   supported: boolean;
   reason?: 'unsupported_type' | 'binary' | 'too_large' | 'unreadable';
   mime_type: string;
@@ -611,6 +621,11 @@ export const api = {
   setup: () => request<{ needs_setup: boolean; registration_open: boolean }>('GET', '/setup'),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<{ user: User }>('GET', '/auth/me'),
+  updateMe: (display_name: string) => request<{ user: User }>('PATCH', '/auth/me', { display_name }),
+  changePassword: (input: { current_password: string; new_password: string }) =>
+    request<{ user: User; other_sessions_ended: number }>('POST', '/auth/change-password', input),
+  myDevices: () => request<{ devices: MyDevice[] }>('GET', '/sync/devices'),
+  revokeMyDevice: (id: string) => request<void>('DELETE', `/sync/devices/${encodeURIComponent(id)}`),
   listFolder: (id: string | null, ownerId?: string) =>
     request<FolderContents>(
       'GET',

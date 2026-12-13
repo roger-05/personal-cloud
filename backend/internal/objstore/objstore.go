@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobcrypt"
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobstore"
+	"github.com/roger-05/personal-cloud/backend/internal/blobcrypt"
+	"github.com/roger-05/personal-cloud/backend/internal/blobstore"
 )
 
 // Options configures a Store.

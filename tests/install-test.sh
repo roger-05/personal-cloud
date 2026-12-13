@@ -39,11 +39,16 @@ if [[ "${1:-}" != "--docker" ]]; then
   [[ "$(tr -d '\n' < secrets/encryption.key | wc -c)" == 64 ]] || fail "key must be 64 hex characters"
   pass "Tailscale mode and encryption key"
 
+  rm .env; PC_YES=1 PC_ACCESS=wireguard PC_IP=10.8.0.1 PC_EXTRA_ORIGIN=http://cloud.home:3000 ./install.sh --config-only >/dev/null
+  has "^FRONTEND_BIND=10.8.0.1" "wireguard bind"; has "^APP_ORIGIN=http://10.8.0.1:3000" "wireguard origin"
+  has "^APP_ALLOWED_ORIGINS=http://localhost:3000,http://cloud.home:3000" "wireguard extra origins"; has "^COOKIE_SECURE=false" "wireguard cookie"
+  pass "WireGuard mode"
+
   rm .env; PC_YES=1 PC_ACCESS=https PC_DOMAIN=cloud.example.com PC_TLS=me@example.com ./install.sh --config-only >/dev/null
   has "^APP_ORIGIN=https://cloud.example.com" "https origin"; has "^COMPOSE_PROFILES=https" "caddy profile"; has "^PC_TLS=me@example.com" "tls email"
   pass "HTTPS mode"
 
-  for bad in "PC_QUOTA=lots" "PC_ACCESS=lan PC_IP=1.2.3.4;reboot" "PC_ACCESS=nonsense" "PC_ACCESS=https" "PC_FRONTEND_PORT=65536"; do
+  for bad in "PC_ACCESS=wireguard PC_IP=10.8.0.1;reboot" "PC_ACCESS=wireguard PC_IP=wg0" "PC_QUOTA=lots" "PC_ACCESS=lan PC_IP=1.2.3.4;reboot" "PC_ACCESS=nonsense" "PC_ACCESS=https" "PC_FRONTEND_PORT=65536"; do
     rm -f .env; if env PC_YES=1 $bad ./install.sh --config-only >/dev/null 2>&1; then fail "accepted bad input: $bad"; fi
   done
   pass "bad answers are rejected"

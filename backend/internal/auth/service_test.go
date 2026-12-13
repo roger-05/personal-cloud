@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/user"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/user"
 )
 
 const goodPassword = "a-long-enough-passphrase"

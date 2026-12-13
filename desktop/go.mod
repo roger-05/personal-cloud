@@ -1,4 +1,4 @@
-module github.com/personal-cloud/personal-cloud/desktop
+module github.com/roger-05/personal-cloud/desktop
 
 go 1.22
 

@@ -7,17 +7,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/activity"
-	"github.com/personal-cloud/personal-cloud/backend/internal/admin"
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/audit"
-	"github.com/personal-cloud/personal-cloud/backend/internal/auth"
-	"github.com/personal-cloud/personal-cloud/backend/internal/config"
-	"github.com/personal-cloud/personal-cloud/backend/internal/files"
-	"github.com/personal-cloud/personal-cloud/backend/internal/health"
-	"github.com/personal-cloud/personal-cloud/backend/internal/httpx"
-	"github.com/personal-cloud/personal-cloud/backend/internal/sharing"
-	"github.com/personal-cloud/personal-cloud/backend/internal/syncapi"
+	"github.com/roger-05/personal-cloud/backend/internal/activity"
+	"github.com/roger-05/personal-cloud/backend/internal/admin"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/audit"
+	"github.com/roger-05/personal-cloud/backend/internal/auth"
+	"github.com/roger-05/personal-cloud/backend/internal/config"
+	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/health"
+	"github.com/roger-05/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/sharing"
+	"github.com/roger-05/personal-cloud/backend/internal/syncapi"
 )
 
 type Deps struct {
@@ -72,6 +72,8 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/v1/auth/logout", httpx.Handler(log, authH.Logout))
 
 	mux.Handle("GET /api/v1/auth/me", requireAuth(httpx.Handler(log, authH.Me)))
+	mux.Handle("PATCH /api/v1/auth/me", requireAuth(httpx.Handler(log, authH.UpdateMe)))
+	mux.Handle("POST /api/v1/auth/change-password", requireAuth(httpx.Handler(log, authH.ChangePassword)))
 
 	mux.Handle("GET /api/v1/folders/{id}", requireAuth(httpx.Handler(log, filesH.GetFolder)))
 	mux.Handle("POST /api/v1/folders", requireAuth(httpx.Handler(log, filesH.CreateFolder)))
@@ -217,7 +219,7 @@ func (l *limits) classify(r *http.Request) *httpx.RateLimiter {
 	switch {
 	case strings.HasPrefix(p, "/api/v1/health"):
 		return nil
-	case r.Method == http.MethodPost && (p == "/api/v1/auth/login" || p == "/api/v1/auth/register"):
+	case r.Method == http.MethodPost && (p == "/api/v1/auth/login" || p == "/api/v1/auth/register" || p == "/api/v1/auth/change-password"):
 		return l.auth
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/v1/public/shares/") && strings.HasSuffix(p, "/unlock"):
 		return l.auth

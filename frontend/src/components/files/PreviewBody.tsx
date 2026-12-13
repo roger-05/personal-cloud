@@ -1,8 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Icon } from '@/components/Icon';
 import { ApiError, type Preview } from '@/lib/api';
+
+const PdfViewer = dynamic(() => import('./PdfViewer').then((m) => m.PdfViewer), { ssr: false });
 
 const REASONS: Record<string, string> = {
   unsupported_type: 'This type of file cannot be previewed.',
@@ -24,12 +27,19 @@ export function PreviewBody({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [imageFailed, setImageFailed] = useState(false);
+  const [mediaFailed, setMediaFailed] = useState(false);
+  // Touch devices cannot show PDFs in an iframe; null until the browser has been asked.
+  const [touch, setTouch] = useState<boolean | null>(null);
+  useEffect(() => {
+    setTouch(window.matchMedia('(pointer: coarse), (max-width: 700px)').matches);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     setPreview(null);
     setError(null);
     setImageFailed(false);
+    setMediaFailed(false);
     load()
       .then((p) => !cancelled && setPreview(p))
       .catch((e) => {
@@ -76,8 +86,26 @@ export function PreviewBody({
       <img className="preview-image" src={inlineSrc} alt={name} onError={() => setImageFailed(true)} />
     );
   }
+  if (preview.kind === 'audio' || preview.kind === 'video') {
+    if (mediaFailed) {
+      return (
+        <div className="preview-empty" role="alert">
+          <Icon name="file" size={34} />
+          <strong>This browser cannot play this file</strong>
+          <span className="muted">The format or codec is not supported here. Download the file to play it in another app.</span>
+        </div>
+      );
+    }
+    const props = { controls: true, preload: 'metadata' as const, src: inlineSrc, onError: () => setMediaFailed(true), 'aria-label': `Playback of ${name}` };
+    return preview.kind === 'video' ? (
+      <video className="preview-video" playsInline {...props} />
+    ) : (
+      <audio className="preview-audio" {...props} />
+    );
+  }
   if (preview.kind === 'pdf') {
-    return <iframe className="preview-pdf" src={inlineSrc} title={`Preview of ${name}`} />;
+    if (touch === null) return null;
+    return touch ? <PdfViewer src={inlineSrc} name={name} /> : <iframe className="preview-pdf" src={inlineSrc} title={`Preview of ${name}`} />;
   }
   return (
     <div className="preview-text-wrap">

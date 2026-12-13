@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/auth"
-	"github.com/personal-cloud/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/auth"
+	"github.com/roger-05/personal-cloud/backend/internal/httpx"
 )
 
 // Handler exposes the module over REST.

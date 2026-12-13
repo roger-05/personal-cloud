@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/config"
+	"github.com/roger-05/personal-cloud/backend/internal/config"
 )
 
 type auditDTO struct {

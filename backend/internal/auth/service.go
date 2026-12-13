@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/apperror"
-	"github.com/personal-cloud/personal-cloud/backend/internal/user"
+	"github.com/roger-05/personal-cloud/backend/internal/apperror"
+	"github.com/roger-05/personal-cloud/backend/internal/user"
 )
 
 const (
@@ -261,22 +261,52 @@ func validateRegistration(email, name, password string) map[string]string {
 		problems["email"] = "Enter a valid email address"
 	}
 
-	switch {
-	case name == "":
-		problems["display_name"] = "Name is required"
-	case utf8.RuneCountInString(name) > maxNameRunes:
-		problems["display_name"] = fmt.Sprintf("Name must be at most %d characters", maxNameRunes)
-	case strings.IndexFunc(name, unicode.IsControl) >= 0:
-		problems["display_name"] = "Name contains invalid characters"
+	if msg := validateName(name); msg != "" {
+		problems["display_name"] = msg
 	}
 
-	switch n := utf8.RuneCountInString(password); {
-	case n < minPasswordRunes:
-		problems["password"] = fmt.Sprintf("Password must be at least %d characters", minPasswordRunes)
-	case n > maxPasswordRunes || len(password) > maxPasswordBytes:
-		problems["password"] = fmt.Sprintf("Password must be at most %d characters", maxPasswordRunes)
+	if msg := validatePassword(password); msg != "" {
+		problems["password"] = msg
 	}
 	return problems
+}
+
+func validateName(name string) string {
+	switch {
+	case name == "":
+		return "Name is required"
+	case utf8.RuneCountInString(name) > maxNameRunes:
+		return fmt.Sprintf("Name must be at most %d characters", maxNameRunes)
+	case strings.IndexFunc(name, unicode.IsControl) >= 0:
+		return "Name contains invalid characters"
+	}
+	return ""
+}
+
+// UpdateDisplayName changes the name shown to other users. The email address is the sign-in and cannot be changed here.
+func (s *Service) UpdateDisplayName(ctx context.Context, userID, name string) (user.User, error) {
+	name = strings.TrimSpace(name)
+	if msg := validateName(name); msg != "" {
+		return user.User{}, apperror.Validation(map[string]string{"display_name": msg})
+	}
+	u, err := s.store.UpdateDisplayName(ctx, userID, name)
+	if errors.Is(err, ErrNotFound) {
+		return user.User{}, errUnauthenticated
+	}
+	if err != nil {
+		return user.User{}, apperror.Internal(err)
+	}
+	return u, nil
+}
+
+func validatePassword(password string) string {
+	switch n := utf8.RuneCountInString(password); {
+	case n < minPasswordRunes:
+		return fmt.Sprintf("Password must be at least %d characters", minPasswordRunes)
+	case n > maxPasswordRunes || len(password) > maxPasswordBytes:
+		return fmt.Sprintf("Password must be at most %d characters", maxPasswordRunes)
+	}
+	return ""
 }
 
 func validEmail(email string) bool {
@@ -285,6 +315,66 @@ func validEmail(email string) bool {
 	}
 	addr, err := mail.ParseAddress(email)
 	return err == nil && addr.Address == email
+}
+
+// ChangePassword sets a new password after checking the current one. Every web session of the user is ended and a
+// fresh one is returned for the browser that asked; desktop devices use their own tokens and are not touched.
+// It returns the new session and how many other sessions were ended.
+func (s *Service) ChangePassword(ctx context.Context, u user.User, current, next string, meta ClientMeta) (SessionResult, int64, error) {
+	problems := map[string]string{}
+	switch {
+	case current == "":
+		problems["current_password"] = "Enter your current password"
+	case len(current) > maxPasswordBytes:
+		problems["current_password"] = "Current password is incorrect"
+	}
+	if msg := validatePassword(next); msg != "" {
+		problems["new_password"] = msg
+	} else if next == current {
+		problems["new_password"] = "Choose a password different from the current one"
+	}
+	if len(problems) > 0 {
+		return SessionResult{}, 0, apperror.Validation(problems)
+	}
+
+	key, now := "pw:"+u.ID, s.clock()
+	if s.limiter.blocked(key, now) {
+		return SessionResult{}, 0, apperror.TooManyRequests("too_many_attempts", "Too many failed attempts. Try again later.")
+	}
+	stored, err := s.store.GetUserByEmail(ctx, u.Email)
+	if errors.Is(err, ErrNotFound) {
+		return SessionResult{}, 0, errUnauthenticated
+	}
+	if err != nil {
+		return SessionResult{}, 0, apperror.Internal(err)
+	}
+	ok, err := s.hasher.Verify(current, stored.PasswordHash)
+	if err != nil {
+		return SessionResult{}, 0, apperror.Internal(fmt.Errorf("verify password for user %s: %w", u.ID, err))
+	}
+	if !ok {
+		s.limiter.fail(key, now)
+		return SessionResult{}, 0, apperror.Validation(map[string]string{"current_password": "Current password is incorrect"})
+	}
+
+	hash, err := s.hasher.Hash(next)
+	if err != nil {
+		return SessionResult{}, 0, apperror.Internal(err)
+	}
+	ended, err := s.store.ChangePassword(ctx, u.ID, hash)
+	if errors.Is(err, ErrNotFound) {
+		return SessionResult{}, 0, errUnauthenticated
+	}
+	if err != nil {
+		return SessionResult{}, 0, apperror.Internal(err)
+	}
+	s.limiter.reset(key)
+
+	res, err := s.StartSession(ctx, u, meta)
+	if err != nil {
+		return SessionResult{}, 0, err
+	}
+	return res, max(ended-1, 0), nil
 }
 
 type sessionAdmin interface {

@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobcrypt"
-	"github.com/personal-cloud/personal-cloud/backend/internal/files"
-	"github.com/personal-cloud/personal-cloud/backend/internal/objstore"
+	"github.com/roger-05/personal-cloud/backend/internal/blobcrypt"
+	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/objstore"
 )
 
 type upDTO struct {

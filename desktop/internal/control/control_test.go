@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/personal-cloud/personal-cloud/desktop/internal/engine"
-	"github.com/personal-cloud/personal-cloud/desktop/internal/state"
+	"github.com/roger-05/personal-cloud/desktop/internal/engine"
+	"github.com/roger-05/personal-cloud/desktop/internal/state"
 )
 
 func start(t *testing.T) (string, *Server, *engine.Engine) {

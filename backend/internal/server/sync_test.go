@@ -17,8 +17,8 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/files"
-	"github.com/personal-cloud/personal-cloud/backend/internal/syncapi"
+	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/syncapi"
 )
 
 type syncDev struct {

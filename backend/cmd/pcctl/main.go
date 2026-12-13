@@ -16,11 +16,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobcrypt"
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobstore"
-	"github.com/personal-cloud/personal-cloud/backend/internal/config"
-	"github.com/personal-cloud/personal-cloud/backend/internal/database"
-	"github.com/personal-cloud/personal-cloud/backend/internal/objstore"
+	"github.com/roger-05/personal-cloud/backend/internal/blobcrypt"
+	"github.com/roger-05/personal-cloud/backend/internal/blobstore"
+	"github.com/roger-05/personal-cloud/backend/internal/config"
+	"github.com/roger-05/personal-cloud/backend/internal/database"
+	"github.com/roger-05/personal-cloud/backend/internal/objstore"
 )
 
 func main() {

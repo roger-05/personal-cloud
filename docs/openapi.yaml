@@ -194,6 +194,83 @@ paths:
                 $ref: "#/components/schemas/UserResponse"
         "401":
           $ref: "#/components/responses/Error"
+    patch:
+      tags: [Auth]
+      summary: Change your display name
+      description: The email address is the sign-in and cannot be changed here.
+      operationId: updateCurrentUser
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [display_name]
+              properties:
+                display_name:
+                  type: string
+                  maxLength: 100
+      responses:
+        "200":
+          description: The updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      summary: Change your own password
+      description: |
+        Checks the current password, sets the new one and signs the account out of
+        every browser. The browser that made the request gets a fresh session
+        cookie, so it stays signed in. Desktop devices keep working (they use
+        their own tokens; revoke them under `/sync/devices` if needed).
+        Wrong current passwords count like failed sign-ins: after 5 within
+        15 minutes the endpoint answers `429 too_many_attempts`.
+      operationId: changePassword
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: Password changed; new session cookie set
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SetSessionCookie"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, other_sessions_ended]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+                  other_sessions_ended:
+                    type: integer
+                    description: Other browsers that were signed out.
+        "401":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
   /admin/users:
     get:
       tags: [Admin]
@@ -652,7 +729,7 @@ paths:
       tags: [Previews]
       summary: Describe how a file can be previewed
       operationId: previewFile
-      description: "Returns the preview kind (image, pdf, text, document or none). Text and extracted document text (capped at 256 KiB) is returned inline; images and PDFs are fetched from `/inline`. Unsupported or mismatched types return kind `none` with a reason."
+      description: "Returns the preview kind (image, pdf, audio, video, text, document or none). Text and extracted document text (capped at 256 KiB) is returned inline; images, PDFs, audio and video are fetched from `/inline`. Unsupported or mismatched types return kind `none` with a reason."
       security:
         - cookieAuth: []
       responses:
@@ -673,7 +750,7 @@ paths:
       tags: [Previews]
       summary: Stream a verified image or PDF for display
       operationId: inlineFile
-      description: "Served only for png, jpeg, gif, webp, bmp and PDF whose bytes match their type; everything else is 415. Sent with `nosniff`, a restrictive CSP and `X-Frame-Options: SAMEORIGIN`. SVG is never served inline. Supports ranges."
+      description: "Served only for png, jpeg, gif, webp, bmp, PDF and playable audio/video (mp3, m4a, aac, flac, wav, ogg, opus, mp4, m4v, mov, webm, ogv, mkv) whose bytes match their type; everything else is 415. Sent with `nosniff`, a restrictive CSP and `X-Frame-Options: SAMEORIGIN`. SVG is never served inline. Supports ranges."
       security:
         - cookieAuth: []
       responses:
@@ -2255,6 +2332,19 @@ components:
         password:
           type: string
           format: password
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          format: password
+        new_password:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 128
     Health:
       type: object
       required: [status, version]
@@ -2313,7 +2403,7 @@ components:
     Preview:
       type: object
       properties:
-        kind: {type: string, enum: [image, pdf, text, document, none]}
+        kind: {type: string, enum: [image, pdf, audio, video, text, document, none]}
         supported: {type: boolean}
         reason: {type: string, enum: [unsupported_type, binary, too_large, unreadable]}
         mime_type: {type: string}

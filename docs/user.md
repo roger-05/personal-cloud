@@ -9,7 +9,7 @@ Open the address your administrator gave you. If sign-up is closed, ask them to 
 - **Upload**: drag files onto the page or use Upload. Large files upload in pieces and continue after an interruption.
 - **Folders**: create, rename, move, and drag between folders.
 - **Search**: by name, file type or extension, and date modified. **Recent** shows what changed lately.
-- **Preview**: images and PDFs open in the browser; other files download.
+- **Preview**: images, PDFs, audio and video open in the browser; other files download. Whether a video or song plays depends on your browser: mp3, m4a, ogg, wav, mp4 (H.264) and webm work almost everywhere, while mkv, mov and HEVC video may not. If it will not play, download it.
 - **Storage meter**: shows how much of your limit is used.
 
 Everyone with an account can see and download all files. Only the owner or an administrator can rename, move or delete a file.
@@ -29,4 +29,4 @@ Keep a folder on your computer in sync with your cloud: see the [desktop client 
 
 ## Account
 
-Passwords cannot be changed in the app yet. If yours is exposed, ask the administrator to disable the account and create a new one. To sign out a lost device, ask the administrator to revoke its sessions.
+Open **Settings** to change your password, see your desktop devices and sign out a lost one. Changing the password signs you out of every other browser; desktop devices stay connected until you revoke them in Settings.

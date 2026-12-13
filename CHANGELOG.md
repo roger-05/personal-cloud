@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+
+- Change your own password in Settings. Other browsers are signed out; desktop devices stay connected.
+- Settings page: name, password, storage, theme, your desktop devices (sign out a lost one), and server details for administrators.
+- Audio and video preview in the browser, including on share links, with seeking.
+- PDFs now work on mobile devices (bundled pdf.js viewer; desktop keeps the browser's own viewer).
+- WireGuard option in the installer, and a new remote access guide for Tailscale and WireGuard.
+
 ## 1.0.0
 
 First public release.

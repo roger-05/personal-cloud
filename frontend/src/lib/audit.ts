@@ -6,6 +6,7 @@ const TEXT: Record<string, (e: AuditEntry) => string> = {
       ? `${e.actor_label} signed in`
       : `Failed sign-in for ${e.actor_label || 'an unknown address'}${reason(e)}`,
   'auth.logout': (e) => `${e.actor_label || 'Someone'} signed out`,
+  'auth.password_changed': (e) => (e.success ? `${e.actor_label} changed their password` : `Password change refused for ${e.actor_label}${reason(e)}`),
   'auth.register': (e) => (e.success ? `${e.actor_label} registered` : `Registration refused for ${e.actor_label}${reason(e)}`),
   'security.rate_limited': (e) => `Too many requests from ${e.ip}${e.detail.path ? ` (${String(e.detail.path)})` : ''} were refused`,
   'security.origin_blocked': (e) => `A request from another website (${String(e.detail.origin ?? 'unknown origin')}) was blocked`,

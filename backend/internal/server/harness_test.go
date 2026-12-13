@@ -27,19 +27,19 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/activity"
-	adminapi "github.com/personal-cloud/personal-cloud/backend/internal/admin"
-	"github.com/personal-cloud/personal-cloud/backend/internal/audit"
-	"github.com/personal-cloud/personal-cloud/backend/internal/auth"
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobcrypt"
-	"github.com/personal-cloud/personal-cloud/backend/internal/blobstore"
-	"github.com/personal-cloud/personal-cloud/backend/internal/config"
-	"github.com/personal-cloud/personal-cloud/backend/internal/database"
-	"github.com/personal-cloud/personal-cloud/backend/internal/files"
-	"github.com/personal-cloud/personal-cloud/backend/internal/objstore"
-	"github.com/personal-cloud/personal-cloud/backend/internal/presence"
-	"github.com/personal-cloud/personal-cloud/backend/internal/sharing"
-	"github.com/personal-cloud/personal-cloud/backend/internal/syncapi"
+	"github.com/roger-05/personal-cloud/backend/internal/activity"
+	adminapi "github.com/roger-05/personal-cloud/backend/internal/admin"
+	"github.com/roger-05/personal-cloud/backend/internal/audit"
+	"github.com/roger-05/personal-cloud/backend/internal/auth"
+	"github.com/roger-05/personal-cloud/backend/internal/blobcrypt"
+	"github.com/roger-05/personal-cloud/backend/internal/blobstore"
+	"github.com/roger-05/personal-cloud/backend/internal/config"
+	"github.com/roger-05/personal-cloud/backend/internal/database"
+	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/objstore"
+	"github.com/roger-05/personal-cloud/backend/internal/presence"
+	"github.com/roger-05/personal-cloud/backend/internal/sharing"
+	"github.com/roger-05/personal-cloud/backend/internal/syncapi"
 )
 
 var schemaSeq atomic.Int64

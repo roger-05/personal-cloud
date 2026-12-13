@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/personal-cloud/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/httpx"
 )
 
 const testCookie = "__Host-pc_session"
@@ -35,6 +35,8 @@ func newTestServer(t *testing.T, registrationOpen bool) *testServer {
 	mux.Handle("POST /api/v1/auth/login", httpx.Handler(log, h.Login))
 	mux.Handle("POST /api/v1/auth/logout", httpx.Handler(log, h.Logout))
 	mux.Handle("GET /api/v1/auth/me", requireAuth(httpx.Handler(log, h.Me)))
+	mux.Handle("PATCH /api/v1/auth/me", requireAuth(httpx.Handler(log, h.UpdateMe)))
+	mux.Handle("POST /api/v1/auth/change-password", requireAuth(httpx.Handler(log, h.ChangePassword)))
 	mux.Handle("GET /api/v1/admin/users", requireAuth(requireAdmin(httpx.Handler(log, h.AdminListUsers))))
 
 	return &testServer{
