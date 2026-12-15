@@ -1,5 +1,3 @@
--- Sessions. Only the SHA-256 hash of the session token is stored, so a leaked
--- database dump cannot be replayed as valid session cookies.
 CREATE TABLE sessions (
     id          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id     uuid        NOT NULL REFERENCES users (id) ON DELETE CASCADE,

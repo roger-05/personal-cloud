@@ -13,6 +13,7 @@ export function PdfViewer({ src, name }: { src: string; name: string }) {
     let cancelled = false;
     let destroy: (() => Promise<void>) | null = null;
     const observers: IntersectionObserver[] = [];
+    const slots = new Map<Element, { render: () => void; release: () => void }>();
 
     (async () => {
       try {
@@ -39,9 +40,9 @@ export function PdfViewer({ src, name }: { src: string; name: string }) {
         const observer = new IntersectionObserver(
           (entries) => {
             for (const entry of entries) {
-              const slot = entry.target as HTMLDivElement & { render?: () => void; release?: () => void };
-              if (entry.isIntersecting) slot.render?.();
-              else slot.release?.();
+              const page = slots.get(entry.target);
+              if (entry.isIntersecting) page?.render();
+              else page?.release();
             }
           },
           { root: el.closest('.preview-stage'), rootMargin: '100% 0px' },
@@ -49,12 +50,12 @@ export function PdfViewer({ src, name }: { src: string; name: string }) {
         observers.push(observer);
 
         for (let n = 1; n <= doc.numPages; n++) {
-          const slot = document.createElement('div') as HTMLDivElement & { render?: () => void; release?: () => void };
+          const slot = document.createElement('div');
           slot.className = 'pdf-page';
           slot.style.height = `${Math.round((width * first.height) / first.width)}px`;
           let canvas: HTMLCanvasElement | null = null;
           let busy = false;
-          slot.render = async () => {
+          const render = async () => {
             if (canvas || busy || cancelled) return;
             busy = true;
             try {
@@ -77,12 +78,13 @@ export function PdfViewer({ src, name }: { src: string; name: string }) {
               busy = false;
             }
           };
-          slot.release = () => {
+          const release = () => {
             if (!canvas) return;
             canvas.width = canvas.height = 0; // frees the bitmap memory
             canvas.remove();
             canvas = null;
           };
+          slots.set(slot, { render, release });
           el.appendChild(slot);
           observer.observe(slot);
         }

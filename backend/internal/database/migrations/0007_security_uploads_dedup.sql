@@ -1,25 +1,3 @@
--- Phase 5: content-addressed deduplication, resumable uploads, security audit log.
---
--- Design notes (additive only: no existing table, column or constraint is changed)
---  * Deduplication is an INDIRECTION layer. files.storage_id and
---    file_versions.storage_id keep their meaning and their UNIQUE indexes: each
---    is a *logical* object id, one per version row. blob_refs maps every logical
---    id to a physical object in blob_objects. Several logical ids may point at
---    one physical object when their content (plaintext SHA-256 + size) is
---    identical.
---  * Reference counts are DERIVED (count of blob_refs rows per physical object),
---    never a stored counter, so a retried or duplicated deletion cannot drive a
---    count negative or leak an object. A physical object is unlinked from disk
---    only when it has zero refs, checked under a per-content advisory lock.
---  * Objects written before this migration are backfilled with
---    physical_id = storage_id, so they keep working untouched and unencrypted.
---  * blob_objects.encrypted is authoritative for how to read the object; the
---    file content is never sniffed to decide.
---  * upload_sessions tracks chunked uploads. Chunk bytes live on disk; only the
---    committed byte count is authoritative here.
---  * audit_log is for security events that have no file owner (failed logins,
---    rate limiting, administrative actions). activity_log keeps its role.
-
 CREATE TABLE blob_objects (
     physical_id   text        PRIMARY KEY,
     sha256        bytea       NOT NULL,

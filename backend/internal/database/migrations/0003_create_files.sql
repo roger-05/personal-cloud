@@ -1,17 +1,3 @@
--- Phase 2: folders, files, storage quotas.
---
--- Design notes
---  * File contents are NOT in the database. `files.storage_id` is a random
---    identifier that maps to an object on the host filesystem; user-supplied
---    names are metadata only and never become physical paths.
---  * Ownership is enforced by the schema, not just by application code: a
---    child's (parent_id, owner_id) must reference a folder with the same
---    owner, so a row can never point into another user's tree.
---  * Names are unique per folder case-insensitively (so Windows/macOS clients
---    can be supported later). Files and folders share one namespace; that
---    cross-table rule is enforced in the application under a per-owner lock,
---    the per-table rules here are the backstop.
-
 CREATE TABLE folders (
     id         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     owner_id   uuid        NOT NULL REFERENCES users (id) ON DELETE CASCADE,

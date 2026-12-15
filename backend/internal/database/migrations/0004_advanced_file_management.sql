@@ -1,24 +1,3 @@
--- Phase 3: trash, version history, activity log, share links.
---
--- Design notes
---  * Soft delete: files and folders get deleted_at. EVERY row in a trashed
---    subtree is flagged with the same deleted_at/trash_id, so "live" is always
---    a plain `deleted_at IS NULL` test (no ancestor walks). trash_root marks
---    the one row the user actually deleted; that is what the Trash page lists.
---  * Name uniqueness only applies to live rows, so a trashed name is free to
---    reuse. Restoring renames on conflict.
---  * Versions: file_versions owns the objects. files.storage_id/size/checksum
---    remain a denormalised copy of the CURRENT version so Phase 2 code paths
---    keep working. Every version has its own object (restore copies), which
---    keeps "one row <-> one object <-> its quota charge" exact.
---  * Quota (storage_quotas.used_bytes) charges every retained version and
---    every trashed item; it is refunded only when a version is purged.
---  * activity_log has no foreign key to files/folders on purpose: history
---    must outlive the item (a deletion record that vanishes with the item
---    would be useless).
---  * Share tokens are random 256-bit values. They are stored (not hashed) so
---    the owner can copy a link again later; see docs/architecture.md.
-
 ALTER TABLE files
     ADD COLUMN deleted_at      timestamptz,
     ADD COLUMN trash_id        uuid,

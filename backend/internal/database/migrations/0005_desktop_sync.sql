@@ -1,31 +1,3 @@
--- Phase 4: desktop synchronization.
---
--- Design notes
---  * Change feed. Every INSERT/UPDATE/DELETE on files and folders records ONE
---    row per item in sync_changes (the newest change replaces the item's
---    older row), numbered by a per-owner counter. Doing this in triggers means
---    every code path that mutates the tree - REST API, trash, restore, version
---    restore, retention jobs, anything added later - feeds desktop clients
---    without that code knowing sync exists.
---  * Ordering. The sequence number comes from a row in sync_cursors that the
---    trigger UPDATEs. That row lock is held until the writing transaction
---    commits, so two writers of the same owner cannot interleave: sequence
---    numbers become visible in exactly the order they were assigned and a
---    reader that has seen seq N has seen every seq < N. (A plain SEQUENCE
---    would not give this: seq 6 could commit before seq 5.) Gaps are possible
---    because a newer change replaces an item's older row; order never breaks.
---  * The feed stores only "item X changed". Readers join the CURRENT state, so
---    a client always receives the latest truth for an item, never a replayed
---    intermediate state. A purged item has no row any more and is reported as
---    a tombstone; so is a trashed one.
---  * sync_rev is a per-item revision, bumped on every UPDATE. Together with
---    files.current_version it is what clients send for optimistic concurrency
---    ("apply this only if the item is still at the revision/version I saw").
---  * sync_changes / sync_cursors deliberately have no foreign key to users:
---    deleting a user cascades into files, and the trigger must still be able
---    to record those deletions while the user row is already gone.
---  * Device tokens are random 256-bit values; only their SHA-256 is stored.
-
 ALTER TABLE files   ADD COLUMN sync_rev bigint NOT NULL DEFAULT 1;
 ALTER TABLE folders ADD COLUMN sync_rev bigint NOT NULL DEFAULT 1;
 

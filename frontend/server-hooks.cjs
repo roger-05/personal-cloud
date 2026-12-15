@@ -1,26 +1,5 @@
 'use strict';
-/**
- * Preloaded into the Next.js server: `node --require ./server-hooks.cjs server.js`.
- *
- * It fixes two limits that make Next.js unsuitable as the data path for large
- * uploads, without changing anything for ordinary pages and API calls:
- *
- * 1. Upload streaming. Next's rewrite proxy copies request bodies into memory
- *    and silently truncates them at 10 MB; its route handlers expose the body
- *    as a push stream with no backpressure, so a fast client uploading to a
- *    slower backend makes Node buffer the whole file in RAM. So POST
- *    /api/v1/files (new file) and POST /api/v1/files/{id}/versions (new
- *    version) are intercepted here, below Next, and piped straight to the
- *    backend with ordinary Node stream backpressure: memory stays constant
- *    whatever the file size. The backend still performs all authentication,
- *    validation and quota enforcement; this only moves bytes.
- *
- * 2. Timeouts. Node aborts any request that takes longer than 300 s to arrive
- *    (server.requestTimeout), which would cap upload time (a 2 GB file at
- *    5 MB/s needs ~7 minutes). That fixed deadline is replaced by an idle
- *    timeout: a transfer may take as long as it likes while data keeps
- *    flowing, but a connection that goes silent is dropped.
- */
+
 const http = require('node:http');
 
 const IDLE_MS = Number(process.env.HTTP_IDLE_TIMEOUT_MS || 10 * 60 * 1000);
