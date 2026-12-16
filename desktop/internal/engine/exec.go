@@ -11,7 +11,6 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -39,52 +38,80 @@ func mapAPI(err error) error {
 	return err
 }
 
-func depthOf(p string) int { return strings.Count(p, "/") }
+// Execution phases, in the order they run. Folders come before what goes in them, moves before content, transfers
+// before deletions, and emptied directories last.
+const (
+	phaseMkdirLocal = iota
+	phaseMkdirRemote
+	phaseMoveLocal
+	phaseMoveRemote
+	phaseCheap
+	phaseConflict
+	phaseTransfer
+	phaseDeleteFiles
+	phaseDeleteDirs
+	numPhases
+)
 
-// execute carries out ops in an order that keeps the tree consistent: folders before what goes in them, moves before content, transfers...
-func (e *Engine) execute(ctx context.Context, ops []Op) (int, error) {
-	var mkLocal, mkRemote, moveLocal, moveRemote, cheap, conflicts, transfers, delFiles, delDirs []Op
-	for _, op := range ops {
-		switch op.Kind {
-		case OpMkdirLocal:
-			mkLocal = append(mkLocal, op)
-		case OpMkdirRemote:
-			mkRemote = append(mkRemote, op)
-		case OpMoveLocal:
-			moveLocal = append(moveLocal, op)
-		case OpMoveRemote, OpMoveRemoteDir:
-			moveRemote = append(moveRemote, op)
-		case OpAdopt, OpForget:
-			cheap = append(cheap, op)
-		case OpConflict:
-			conflicts = append(conflicts, op)
-		case OpDownload, OpUpload, OpCreate:
-			transfers = append(transfers, op)
-		case OpDeleteRemote:
-			delFiles = append(delFiles, op)
-		case OpDeleteLocal:
-			if op.Base.Kind == state.KindDir {
-				delDirs = append(delDirs, op)
-			} else {
-				delFiles = append(delFiles, op)
-			}
-		case OpDeleteRemoteDir:
-			delDirs = append(delDirs, op)
+// phasePlan says how one phase runs: on the worker pool or one op at a time, and whether to order its ops by path depth.
+var phasePlan = [numPhases]struct {
+	parallel bool
+	depth    int // 1: shallowest first, -1: deepest first, 0: keep plan order
+}{
+	phaseMkdirLocal:  {depth: 1},
+	phaseMkdirRemote: {depth: 1},
+	phaseMoveLocal:   {depth: 1},
+	phaseMoveRemote:  {depth: 1},
+	phaseTransfer:    {parallel: true},
+	phaseDeleteFiles: {parallel: true},
+	phaseDeleteDirs:  {depth: -1},
+}
+
+func (op Op) phase() int {
+	switch op.Kind {
+	case OpMkdirLocal:
+		return phaseMkdirLocal
+	case OpMkdirRemote:
+		return phaseMkdirRemote
+	case OpMoveLocal:
+		return phaseMoveLocal
+	case OpMoveRemote, OpMoveRemoteDir:
+		return phaseMoveRemote
+	case OpAdopt, OpForget:
+		return phaseCheap
+	case OpConflict:
+		return phaseConflict
+	case OpDownload, OpUpload, OpCreate:
+		return phaseTransfer
+	case OpDeleteLocal:
+		if op.Base.Kind == state.KindDir {
+			return phaseDeleteDirs
 		}
+		return phaseDeleteFiles
+	case OpDeleteRemote:
+		return phaseDeleteFiles
+	case OpDeleteRemoteDir:
+		return phaseDeleteDirs
 	}
-	byDepth := func(l []Op, deepestFirst bool) {
-		sort.SliceStable(l, func(i, j int) bool {
-			if di, dj := depthOf(l[i].Path), depthOf(l[j].Path); di != dj {
-				return (di < dj) != deepestFirst
-			}
-			return l[i].Path < l[j].Path
-		})
+	panic(fmt.Sprintf("engine: no execution phase for op kind %q", op.Kind))
+}
+
+func sortByDepth(l []Op, dir int) {
+	sort.SliceStable(l, func(i, j int) bool {
+		if di, dj := depth(l[i].Path), depth(l[j].Path); di != dj {
+			return (di < dj) == (dir > 0)
+		}
+		return l[i].Path < l[j].Path
+	})
+}
+
+// execute carries out ops phase by phase (see the phase constants), stopping at the first error.
+func (e *Engine) execute(ctx context.Context, ops []Op) (int, error) {
+	var phases [numPhases][]Op
+	for _, op := range ops {
+		ph := op.phase()
+		phases[ph] = append(phases[ph], op)
 	}
-	byDepth(mkLocal, false)
-	byDepth(mkRemote, false)
-	byDepth(moveLocal, false)
-	byDepth(moveRemote, false)
-	byDepth(delDirs, true)
 
 	done := 0
 	seq := func(list []Op) error {
@@ -143,18 +170,16 @@ func (e *Engine) execute(ctx context.Context, ops []Op) (int, error) {
 		return ctx.Err()
 	}
 
-	for _, step := range []func() error{
-		func() error { return seq(mkLocal) },
-		func() error { return seq(mkRemote) },
-		func() error { return seq(moveLocal) },
-		func() error { return seq(moveRemote) },
-		func() error { return seq(cheap) },
-		func() error { return seq(conflicts) },
-		func() error { return pool(transfers) },
-		func() error { return pool(delFiles) },
-		func() error { return seq(delDirs) },
-	} {
-		if err := step(); err != nil {
+	for ph, list := range phases {
+		plan := phasePlan[ph]
+		if plan.depth != 0 {
+			sortByDepth(list, plan.depth)
+		}
+		run := seq
+		if plan.parallel {
+			run = pool
+		}
+		if err := run(list); err != nil {
 			return done, err
 		}
 	}

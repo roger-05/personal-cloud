@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, uploadAuto, type FileItem, type ParentId } from './api';
+import { ApiError, type FileItem, type ParentId } from './api';
+import { uploadAuto } from './transfer';
 import { formatBytes } from './format';
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'error' | 'cancelled';

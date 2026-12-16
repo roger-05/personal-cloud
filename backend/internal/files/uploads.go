@@ -22,16 +22,31 @@ import (
 
 	"github.com/roger-05/personal-cloud/backend/internal/apperror"
 	"github.com/roger-05/personal-cloud/backend/internal/blobcrypt"
+	"github.com/roger-05/personal-cloud/backend/internal/ids"
 )
 
 // ErrChecksumMismatch means received bytes do not hash to the declared SHA-256.
 var ErrChecksumMismatch = errors.New("files: content does not match the declared SHA-256")
 
+// UploadStatus is where an upload session is in its life: active -> completing -> completed, with failed and aborted as dead ends.
+type UploadStatus string
+
+const (
+	UploadActive     UploadStatus = "active"
+	UploadCompleting UploadStatus = "completing"
+	UploadCompleted  UploadStatus = "completed"
+	UploadFailed     UploadStatus = "failed"
+	UploadAborted    UploadStatus = "aborted"
+)
+
+// permanentFailureCodes are the completion errors retrying cannot fix: the data is damaged or does not match its checksum.
+var permanentFailureCodes = map[string]bool{"checksum_mismatch": true, "content_corrupt": true}
+
 // UploadSession is one chunked upload in progress or recently finished.
 type UploadSession struct {
 	ID           string         `json:"id"`
 	Kind         string         `json:"kind"`
-	Status       string         `json:"status"`
+	Status       UploadStatus   `json:"status"`
 	Name         string         `json:"name,omitempty"`
 	Size         int64          `json:"size"`
 	Offset       int64          `json:"offset"`
@@ -112,7 +127,7 @@ var errUploadNotFound = apperror.NotFound("upload_not_found", "Upload session no
 
 // load returns a session the actor may use.
 func (u *Uploads) load(ctx context.Context, actor Actor, id string, adminMayTouch bool) (UploadSession, error) {
-	if !IsID(id) {
+	if !ids.Valid(id) {
 		return UploadSession{}, errUploadNotFound
 	}
 	s, err := u.scan(u.pool.QueryRow(ctx, `SELECT `+sessionCols+` FROM upload_sessions WHERE id = $1`, id))
@@ -155,7 +170,7 @@ func (u *Uploads) Create(ctx context.Context, req CreateRequest) (UploadSession,
 	kind := "file"
 	if req.FileID != nil {
 		kind = "version"
-		if !IsID(*req.FileID) {
+		if !ids.Valid(*req.FileID) {
 			return UploadSession{}, apperror.Validation(map[string]string{"file_id": "must be a file id"})
 		}
 	} else {
@@ -251,8 +266,8 @@ func (u *Uploads) Append(ctx context.Context, actor Actor, id string, offset int
 	if err != nil {
 		return UploadSession{}, err
 	}
-	if s.Status != "active" {
-		return UploadSession{}, apperror.Conflict("upload_not_active", "This upload is "+s.Status+" and cannot accept data")
+	if s.Status != UploadActive {
+		return UploadSession{}, apperror.Conflict("upload_not_active", "This upload is "+string(s.Status)+" and cannot accept data")
 	}
 	if time.Now().After(s.ExpiresAt) {
 		return UploadSession{}, apperror.New(410, "upload_expired", "This upload session has expired; start a new one")
@@ -327,13 +342,13 @@ func (u *Uploads) Append(ctx context.Context, actor Actor, id string, offset int
 	defer tx.Rollback(ctx) //nolint:errcheck
 	// Serialise appends to one session: the offset check, the rename and the counter update must be one atomic step.
 	var cur int64
-	var status string
+	var status UploadStatus
 	err = tx.QueryRow(ctx, `SELECT received_bytes, status FROM upload_sessions WHERE id = $1 FOR UPDATE`, s.ID).Scan(&cur, &status)
 	if err != nil {
 		return UploadSession{}, apperror.Internal(err)
 	}
-	if status != "active" {
-		return UploadSession{}, apperror.Conflict("upload_not_active", "This upload is "+status+" and cannot accept data")
+	if status != UploadActive {
+		return UploadSession{}, apperror.Conflict("upload_not_active", "This upload is "+string(status)+" and cannot accept data")
 	}
 	if cur != offset {
 		return UploadSession{}, offsetConflict(cur)
@@ -531,13 +546,13 @@ func (u *Uploads) Complete(ctx context.Context, actor Actor, id, sha256Hex strin
 		return CompleteResult{}, err
 	}
 	switch s.Status {
-	case "completed":
+	case UploadCompleted:
 		return u.completed(ctx, s)
-	case "completing":
+	case UploadCompleting:
 		return CompleteResult{Session: s}, nil
-	case "active":
+	case UploadActive:
 	default:
-		return CompleteResult{}, apperror.Conflict("upload_not_active", "This upload is "+s.Status)
+		return CompleteResult{}, apperror.Conflict("upload_not_active", "This upload is "+string(s.Status))
 	}
 	if time.Now().After(s.ExpiresAt) {
 		return CompleteResult{}, apperror.New(410, "upload_expired", "This upload session has expired; start a new one")
@@ -632,19 +647,16 @@ func (u *Uploads) finish(ctx context.Context, actor Actor, s UploadSession, want
 		delete(u.running, s.ID)
 		u.mu.Unlock()
 	}()
-	fail := func(err error, permanent bool) finishResult {
+	fail := func(err error) finishResult {
 		code := "internal_error"
 		var ae *apperror.Error
 		if e := mapError(err); errors.As(e, &ae) {
 			code = ae.Code
 		}
-		// Damaged or mismatching data cannot be fixed by retrying completion.
-		if code == "checksum_mismatch" || code == "content_corrupt" {
-			permanent = true
-		}
-		status := "active"
+		permanent := permanentFailureCodes[code]
+		status := UploadActive
 		if permanent {
-			status = "failed"
+			status = UploadFailed
 		}
 		if _, uerr := u.pool.Exec(context.WithoutCancel(ctx), `UPDATE upload_sessions SET status = $2, last_error = $3, updated_at = now() WHERE id = $1`, s.ID, status, code); uerr != nil {
 			u.log.Error("could not record upload failure", "upload_id", s.ID, "error", uerr)
@@ -658,7 +670,7 @@ func (u *Uploads) finish(ctx context.Context, actor Actor, s UploadSession, want
 
 	refs, err := u.chunks(s)
 	if err != nil {
-		return fail(err, false)
+		return fail(err)
 	}
 	newReader := func(w []byte) *chunkReader {
 		return &chunkReader{u: u, refs: refs, h: sha256.New(), want: w, size: s.Size}
@@ -669,7 +681,7 @@ func (u *Uploads) finish(ctx context.Context, actor Actor, s UploadSession, want
 		cr := newReader(want)
 		if _, err := io.Copy(io.Discard, cr); err != nil {
 			cr.Close()
-			return fail(err, errors.Is(err, ErrChecksumMismatch))
+			return fail(err)
 		}
 		cr.Close()
 		if f := u.findCreated(ctx, s, cr.h.Sum(nil)); f != nil {
@@ -691,9 +703,7 @@ func (u *Uploads) finish(ctx context.Context, actor Actor, s UploadSession, want
 		})
 	}
 	if err != nil {
-		// A checksum mismatch or a damaged chunk cannot be fixed by retrying.
-		perm := errors.Is(err, ErrChecksumMismatch) || errors.Is(err, blobcrypt.ErrCorrupt)
-		return fail(err, perm)
+		return fail(err)
 	}
 	return u.succeed(ctx, s, f)
 }
@@ -723,7 +733,7 @@ func (u *Uploads) Abort(ctx context.Context, actor Actor, id string) error {
 	if err != nil {
 		return err
 	}
-	if s.Status == "completing" {
+	if s.Status == UploadCompleting {
 		return apperror.Conflict("upload_completing", "The upload is being finalised and can no longer be cancelled")
 	}
 	if _, err := u.pool.Exec(ctx, `UPDATE upload_sessions SET status = 'aborted', updated_at = now() WHERE id = $1 AND status IN ('active','failed')`, s.ID); err != nil {
@@ -757,11 +767,12 @@ func (u *Uploads) Maintain(ctx context.Context) {
 	}
 	var removed, expired int
 	for rows.Next() {
-		var id, status string
+		var id string
+		var status UploadStatus
 		if rows.Scan(&id, &status) == nil {
 			_ = os.RemoveAll(u.sessionDir(id))
 			removed++
-			if status == "active" {
+			if status == UploadActive {
 				expired++
 			}
 		}
@@ -776,7 +787,7 @@ func (u *Uploads) Maintain(ctx context.Context) {
 		return
 	}
 	for _, e := range entries {
-		if !e.IsDir() || !IsID(e.Name()) {
+		if !e.IsDir() || !ids.Valid(e.Name()) {
 			continue
 		}
 		fi, err := e.Info()

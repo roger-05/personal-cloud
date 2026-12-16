@@ -13,6 +13,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/apperror"
 	"github.com/roger-05/personal-cloud/backend/internal/auth"
 	"github.com/roger-05/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/ids"
 )
 
 // Handler exposes the module over REST.
@@ -22,35 +23,6 @@ type Handler struct {
 }
 
 func NewHandler(svc *Service, log *slog.Logger) *Handler { return &Handler{svc: svc, log: log} }
-
-func owner(r *http.Request) (string, error) {
-	u, ok := auth.UserFromContext(r.Context())
-	if !ok {
-		return "", apperror.Unauthorized("unauthenticated", "Authentication required")
-	}
-	return u.ID, nil
-}
-
-type optionalParent struct {
-	Set bool
-	ID  *string
-}
-
-func (o *optionalParent) UnmarshalJSON(b []byte) error {
-	o.Set = true
-	if string(b) == "null" {
-		o.ID = nil
-		return nil
-	}
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return err
-	}
-	o.ID = &s
-	return nil
-}
-
-func (o optionalParent) ref() ParentRef { return ParentRef{Set: o.Set, ID: o.ID} }
 
 type folderEnvelope struct {
 	Folder Folder `json:"folder"`
@@ -131,8 +103,8 @@ func (h *Handler) CreateFolder(w http.ResponseWriter, r *http.Request) error {
 }
 
 type updateRequest struct {
-	Name     *string        `json:"name"`
-	ParentID optionalParent `json:"parent_id"`
+	Name     *string   `json:"name"`
+	ParentID ParentRef `json:"parent_id"`
 }
 
 func (h *Handler) UpdateFolder(w http.ResponseWriter, r *http.Request) error {
@@ -147,7 +119,7 @@ func (h *Handler) UpdateFolder(w http.ResponseWriter, r *http.Request) error {
 	if err := h.checkMoveTarget(r, acc, req.ParentID); err != nil {
 		return err
 	}
-	f, err := h.svc.UpdateFolder(acc.Ctx, acc.Owner, r.PathValue("id"), req.Name, req.ParentID.ref())
+	f, err := h.svc.UpdateFolder(acc.Ctx, acc.Owner, r.PathValue("id"), req.Name, req.ParentID)
 	if err != nil {
 		return err
 	}
@@ -287,7 +259,7 @@ func (h *Handler) UpdateFile(w http.ResponseWriter, r *http.Request) error {
 	if err := h.checkMoveTarget(r, acc, req.ParentID); err != nil {
 		return err
 	}
-	f, err := h.svc.UpdateFile(acc.Ctx, acc.Owner, r.PathValue("id"), req.Name, req.ParentID.ref())
+	f, err := h.svc.UpdateFile(acc.Ctx, acc.Owner, r.PathValue("id"), req.Name, req.ParentID)
 	if err != nil {
 		return err
 	}
@@ -302,9 +274,9 @@ func (h *Handler) CopyFile(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req struct {
-		Name     *string        `json:"name"`
-		ParentID optionalParent `json:"parent_id"`
-		Conflict string         `json:"conflict"`
+		Name     *string   `json:"name"`
+		ParentID ParentRef `json:"parent_id"`
+		Conflict string    `json:"conflict"`
 	}
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
@@ -313,7 +285,7 @@ func (h *Handler) CopyFile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	dest := req.ParentID.ref()
+	dest := req.ParentID
 	dstOwner := src.Owner
 	switch {
 	case dest.Set && dest.ID != nil:
@@ -354,7 +326,7 @@ func (h *Handler) DeleteFile(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) Usage(w http.ResponseWriter, r *http.Request) error {
-	o, err := owner(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -593,7 +565,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) error {
 
 	var acc Access
 	var err error
-	if fid := q.Get("folder_id"); IsID(fid) && q.Get("owner_id") == "" {
+	if fid := q.Get("folder_id"); ids.Valid(fid) && q.Get("owner_id") == "" {
 		acc, err = h.forFolder(r, fid, false)
 	} else {
 		acc, err = h.forSpace(r, q.Get("owner_id"), false)
@@ -749,7 +721,7 @@ func (h *UploadHandler) Create(w http.ResponseWriter, r *http.Request) error {
 	}
 	var acc Access
 	if req.FileID != nil {
-		if !IsID(*req.FileID) {
+		if !ids.Valid(*req.FileID) {
 			return apperror.Validation(map[string]string{"file_id": "must be a file id"})
 		}
 		if acc, err = h.forFile(r, *req.FileID, true); err != nil {

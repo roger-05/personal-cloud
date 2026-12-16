@@ -19,6 +19,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/auth"
 	"github.com/roger-05/personal-cloud/backend/internal/files"
 	"github.com/roger-05/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/ids"
 	"github.com/roger-05/personal-cloud/backend/internal/objstore"
 	"github.com/roger-05/personal-cloud/backend/internal/presence"
 	"github.com/roger-05/personal-cloud/backend/internal/syncapi"
@@ -31,12 +32,12 @@ type Handler struct {
 	presence     *presence.Service
 	activity     *activity.Store
 	defaultQuota int64
-	ext          *Ext
+	ext          Ext
 	log          *slog.Logger
 }
 
-func NewHandler(a *auth.Service, pool *pgxpool.Pool, p *presence.Service, act *activity.Store, defaultQuota int64, log *slog.Logger) *Handler {
-	return &Handler{auth: a, pool: pool, presence: p, activity: act, defaultQuota: defaultQuota, log: log}
+func NewHandler(a *auth.Service, pool *pgxpool.Pool, p *presence.Service, act *activity.Store, defaultQuota int64, ext Ext, log *slog.Logger) *Handler {
+	return &Handler{auth: a, pool: pool, presence: p, activity: act, defaultQuota: defaultQuota, ext: ext, log: log}
 }
 
 type userView struct {
@@ -111,23 +112,11 @@ func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) GetUser(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	if !files.IsID(id) {
-		return apperror.NotFound("not_found", "User not found")
-	}
-	users, err := h.auth.ListUsers(r.Context())
+	target, err := h.targetUser(r)
 	if err != nil {
 		return err
 	}
-	var target *user.User
-	for i := range users {
-		if users[i].ID == id {
-			target = &users[i]
-		}
-	}
-	if target == nil {
-		return apperror.NotFound("not_found", "User not found")
-	}
-	views, err := h.views(r.Context(), []user.User{*target})
+	views, err := h.views(r.Context(), []user.User{target})
 	if err != nil {
 		return apperror.Internal(err)
 	}
@@ -164,7 +153,7 @@ func (h *Handler) Activity(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	var f activity.AdminFilter
 	if v := q.Get("user_id"); v != "" {
-		if !files.IsID(v) {
+		if !ids.Valid(v) {
 			return apperror.Validation(map[string]string{"user_id": "must be a user id"})
 		}
 		f.UserID = v
@@ -253,18 +242,13 @@ type Features struct {
 	HTTPSOrigin      bool   `json:"https_origin"`
 }
 
-func (h *Handler) Extend(e Ext) *Handler {
-	h.ext = &e
-	return h
-}
-
 func (h *Handler) caller(r *http.Request) user.User {
 	u, _ := auth.UserFromContext(r.Context())
 	return u
 }
 
 func (h *Handler) record(r *http.Request, name string, ok bool, target string, detail map[string]any) {
-	if h.ext == nil || h.ext.Audit == nil {
+	if h.ext.Audit == nil {
 		return
 	}
 	c := h.caller(r)
@@ -274,19 +258,10 @@ func (h *Handler) record(r *http.Request, name string, ok bool, target string, d
 
 func (h *Handler) targetUser(r *http.Request) (user.User, error) {
 	id := r.PathValue("id")
-	if !files.IsID(id) {
+	if !ids.Valid(id) {
 		return user.User{}, apperror.NotFound("not_found", "User not found")
 	}
-	users, err := h.auth.ListUsers(r.Context())
-	if err != nil {
-		return user.User{}, err
-	}
-	for _, u := range users {
-		if u.ID == id {
-			return u, nil
-		}
-	}
-	return user.User{}, apperror.NotFound("not_found", "User not found")
+	return h.auth.GetUser(r.Context(), id)
 }
 
 // UpdateUser changes an account: PATCH /admin/users/{id} {is_active?, quota_bytes?}.
@@ -361,7 +336,7 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) revokeDevices(ctx context.Context, userID string) int {
-	if h.ext == nil || h.ext.Sync == nil {
+	if h.ext.Sync == nil {
 		return 0
 	}
 	devs, err := h.ext.Sync.ListDevices(ctx, userID)
@@ -419,7 +394,7 @@ func (h *Handler) Devices(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) RevokeDevice(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	if !files.IsID(id) || h.ext == nil || h.ext.Sync == nil {
+	if !ids.Valid(id) || h.ext.Sync == nil {
 		return apperror.NotFound("not_found", "Device not found")
 	}
 	var owner string
@@ -437,7 +412,7 @@ func (h *Handler) RevokeDevice(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) Audit(w http.ResponseWriter, r *http.Request) error {
-	if h.ext == nil || h.ext.Audit == nil {
+	if h.ext.Audit == nil {
 		return apperror.NotFound("not_found", "Audit log is not enabled")
 	}
 	q := r.URL.Query()
@@ -481,9 +456,6 @@ type Alert struct {
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) error {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	if h.ext == nil {
-		return apperror.NotFound("not_found", "Dashboard is not enabled")
-	}
 	alerts := []Alert{}
 	out := map[string]any{}
 
@@ -628,7 +600,7 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) VerifyStorage(w http.ResponseWriter, r *http.Request) error {
-	if h.ext == nil || h.ext.Blobs == nil {
+	if h.ext.Blobs == nil {
 		return apperror.NotFound("not_found", "Storage verification is not available")
 	}
 	problems := []objstore.Problem{}

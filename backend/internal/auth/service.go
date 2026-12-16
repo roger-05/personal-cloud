@@ -198,7 +198,7 @@ func (s *Service) StartSession(ctx context.Context, u user.User, meta ClientMeta
 	}
 	err = s.store.CreateSession(ctx, Session{
 		UserID:    u.ID,
-		TokenHash: hashToken(token),
+		TokenHash: HashToken(token),
 		ExpiresAt: expires,
 		UserAgent: strings.ToValidUTF8(ua, ""),
 		IPAddress: meta.IP,
@@ -213,7 +213,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (user.User, er
 	if token == "" {
 		return user.User{}, errUnauthenticated
 	}
-	u, err := s.store.GetSessionUser(ctx, hashToken(token), s.clock())
+	u, err := s.store.GetSessionUser(ctx, HashToken(token), s.clock())
 	if errors.Is(err, ErrNotFound) {
 		return user.User{}, errUnauthenticated
 	}
@@ -224,7 +224,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (user.User, er
 		return user.User{}, errUnauthenticated
 	}
 	// Every authenticated request is a heartbeat.
-	_ = s.store.TouchSession(ctx, hashToken(token), s.clock(), sessionTouchEvery)
+	_ = s.store.TouchSession(ctx, HashToken(token), s.clock(), sessionTouchEvery)
 	return u, nil
 }
 
@@ -232,10 +232,22 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if token == "" {
 		return nil
 	}
-	if err := s.store.DeleteSession(ctx, hashToken(token)); err != nil {
+	if err := s.store.DeleteSession(ctx, HashToken(token)); err != nil {
 		return apperror.Internal(err)
 	}
 	return nil
+}
+
+// GetUser returns one user, or a 404 if there is no such user.
+func (s *Service) GetUser(ctx context.Context, id string) (user.User, error) {
+	u, err := s.store.GetUserByID(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return user.User{}, apperror.NotFound("not_found", "User not found")
+	}
+	if err != nil {
+		return user.User{}, apperror.Internal(err)
+	}
+	return u, nil
 }
 
 func (s *Service) ListUsers(ctx context.Context) ([]user.User, error) {
@@ -522,8 +534,8 @@ func newToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// hashToken is what gets stored in the database.
-func hashToken(token string) []byte {
+// HashToken is what gets stored in the database for a bearer token (session, share unlock or device token).
+func HashToken(token string) []byte {
 	sum := sha256.Sum256([]byte(token))
 	return sum[:]
 }

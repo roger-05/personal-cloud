@@ -67,6 +67,15 @@ func (f *fakeStore) GetUserByEmail(_ context.Context, email string) (user.User, 
 	return user.User{}, ErrNotFound
 }
 
+func (f *fakeStore) GetUserByID(_ context.Context, id string) (user.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u, ok := f.users[id]; ok {
+		return u, nil
+	}
+	return user.User{}, ErrNotFound
+}
+
 func (f *fakeStore) ListUsers(context.Context) ([]user.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -27,14 +27,6 @@ func NewHandler(svc *Service, filesSvc *files.Service, cookieSecure bool, log *s
 	return &Handler{svc: svc, files: filesSvc, cookieSecure: cookieSecure, log: log}
 }
 
-func owner(r *http.Request) (string, error) {
-	u, ok := auth.UserFromContext(r.Context())
-	if !ok {
-		return "", apperror.Unauthorized("unauthenticated", "Authentication required")
-	}
-	return u.ID, nil
-}
-
 func (o *Optional[T]) UnmarshalJSON(b []byte) error {
 	o.Set = true
 	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
@@ -45,7 +37,7 @@ func (o *Optional[T]) UnmarshalJSON(b []byte) error {
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
-	o, err := owner(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -66,7 +58,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) ListForFile(w http.ResponseWriter, r *http.Request) error {
-	o, err := owner(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -79,7 +71,7 @@ func (h *Handler) ListForFile(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) ListAll(w http.ResponseWriter, r *http.Request) error {
-	o, err := owner(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -92,7 +84,7 @@ func (h *Handler) ListAll(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) error {
-	o, err := owner(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -105,7 +97,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
-	o, err := owner(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -126,7 +118,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) error {
-	o, err := owner(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}

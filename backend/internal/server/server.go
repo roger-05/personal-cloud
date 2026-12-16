@@ -62,68 +62,71 @@ func New(d Deps) http.Handler {
 	requireAuth := auth.RequireAuth(d.Auth, d.Config.SessionCookieName(), log)
 	requireAdmin := auth.RequireAdmin(log)
 
+	// How a route is protected: pub needs nothing, usr a signed-in user, adm a signed-in administrator.
+	pub := func(f httpx.HandlerFunc) http.Handler { return httpx.Handler(log, f) }
+	usr := func(f httpx.HandlerFunc) http.Handler { return requireAuth(pub(f)) }
+	adm := func(f httpx.HandlerFunc) http.Handler { return requireAuth(requireAdmin(pub(f))) }
+
 	mux := http.NewServeMux()
 
-	mux.Handle("GET /api/v1/health", httpx.Handler(log, healthH.Live))
-	mux.Handle("GET /api/v1/health/ready", httpx.Handler(log, healthH.Ready))
-	mux.Handle("POST /api/v1/auth/register", httpx.Handler(log, authH.Register))
-	mux.Handle("GET /api/v1/setup", httpx.Handler(log, authH.SetupStatus))
-	mux.Handle("POST /api/v1/auth/login", httpx.Handler(log, authH.Login))
-	mux.Handle("POST /api/v1/auth/logout", httpx.Handler(log, authH.Logout))
+	mux.Handle("GET /api/v1/health", pub(healthH.Live))
+	mux.Handle("GET /api/v1/health/ready", pub(healthH.Ready))
+	mux.Handle("POST /api/v1/auth/register", pub(authH.Register))
+	mux.Handle("GET /api/v1/setup", pub(authH.SetupStatus))
+	mux.Handle("POST /api/v1/auth/login", pub(authH.Login))
+	mux.Handle("POST /api/v1/auth/logout", pub(authH.Logout))
 
-	mux.Handle("GET /api/v1/auth/me", requireAuth(httpx.Handler(log, authH.Me)))
-	mux.Handle("PATCH /api/v1/auth/me", requireAuth(httpx.Handler(log, authH.UpdateMe)))
-	mux.Handle("POST /api/v1/auth/change-password", requireAuth(httpx.Handler(log, authH.ChangePassword)))
+	mux.Handle("GET /api/v1/auth/me", usr(authH.Me))
+	mux.Handle("PATCH /api/v1/auth/me", usr(authH.UpdateMe))
+	mux.Handle("POST /api/v1/auth/change-password", usr(authH.ChangePassword))
 
-	mux.Handle("GET /api/v1/folders/{id}", requireAuth(httpx.Handler(log, filesH.GetFolder)))
-	mux.Handle("POST /api/v1/folders", requireAuth(httpx.Handler(log, filesH.CreateFolder)))
-	mux.Handle("PATCH /api/v1/folders/{id}", requireAuth(httpx.Handler(log, filesH.UpdateFolder)))
-	mux.Handle("DELETE /api/v1/folders/{id}", requireAuth(httpx.Handler(log, filesH.DeleteFolder)))
-	mux.Handle("POST /api/v1/files", requireAuth(httpx.Handler(log, filesH.Upload)))
-	mux.Handle("GET /api/v1/files/{id}", requireAuth(httpx.Handler(log, filesH.GetFile)))
-	mux.Handle("GET /api/v1/files/{id}/content", requireAuth(httpx.Handler(log, filesH.Download)))
-	mux.Handle("PATCH /api/v1/files/{id}", requireAuth(httpx.Handler(log, filesH.UpdateFile)))
-	mux.Handle("POST /api/v1/files/{id}/copy", requireAuth(httpx.Handler(log, filesH.CopyFile)))
-	mux.Handle("DELETE /api/v1/files/{id}", requireAuth(httpx.Handler(log, filesH.DeleteFile)))
-	mux.Handle("GET /api/v1/storage/usage", requireAuth(httpx.Handler(log, filesH.Usage)))
+	mux.Handle("GET /api/v1/folders/{id}", usr(filesH.GetFolder))
+	mux.Handle("POST /api/v1/folders", usr(filesH.CreateFolder))
+	mux.Handle("PATCH /api/v1/folders/{id}", usr(filesH.UpdateFolder))
+	mux.Handle("DELETE /api/v1/folders/{id}", usr(filesH.DeleteFolder))
+	mux.Handle("POST /api/v1/files", usr(filesH.Upload))
+	mux.Handle("GET /api/v1/files/{id}", usr(filesH.GetFile))
+	mux.Handle("GET /api/v1/files/{id}/content", usr(filesH.Download))
+	mux.Handle("PATCH /api/v1/files/{id}", usr(filesH.UpdateFile))
+	mux.Handle("POST /api/v1/files/{id}/copy", usr(filesH.CopyFile))
+	mux.Handle("DELETE /api/v1/files/{id}", usr(filesH.DeleteFile))
+	mux.Handle("GET /api/v1/storage/usage", usr(filesH.Usage))
 
-	mux.Handle("GET /api/v1/library", requireAuth(httpx.Handler(log, filesH.Library)))
+	mux.Handle("GET /api/v1/library", usr(filesH.Library))
 
-	h := func(f httpx.HandlerFunc) http.Handler { return requireAuth(httpx.Handler(log, f)) }
-	mux.Handle("GET /api/v1/files/{id}/preview", h(filesH.Preview))
-	mux.Handle("GET /api/v1/files/{id}/inline", h(filesH.Inline))
-	mux.Handle("GET /api/v1/files/{id}/versions", h(filesH.ListVersions))
-	mux.Handle("POST /api/v1/files/{id}/versions", h(filesH.UploadVersion))
-	mux.Handle("GET /api/v1/files/{id}/versions/{version}/content", h(filesH.DownloadVersion))
-	mux.Handle("POST /api/v1/files/{id}/versions/{version}/restore", h(filesH.RestoreVersion))
-	mux.Handle("DELETE /api/v1/files/{id}/versions/{version}", h(filesH.DeleteVersion))
-	mux.Handle("GET /api/v1/search", h(filesH.Search))
-	mux.Handle("GET /api/v1/recent", h(filesH.Recent))
-	mux.Handle("GET /api/v1/trash", h(filesH.ListTrash))
-	mux.Handle("DELETE /api/v1/trash", h(filesH.EmptyTrash))
-	mux.Handle("POST /api/v1/trash/{kind}/{id}/restore", h(filesH.RestoreTrash))
-	mux.Handle("DELETE /api/v1/trash/{kind}/{id}", h(filesH.PurgeTrash))
+	mux.Handle("GET /api/v1/files/{id}/preview", usr(filesH.Preview))
+	mux.Handle("GET /api/v1/files/{id}/inline", usr(filesH.Inline))
+	mux.Handle("GET /api/v1/files/{id}/versions", usr(filesH.ListVersions))
+	mux.Handle("POST /api/v1/files/{id}/versions", usr(filesH.UploadVersion))
+	mux.Handle("GET /api/v1/files/{id}/versions/{version}/content", usr(filesH.DownloadVersion))
+	mux.Handle("POST /api/v1/files/{id}/versions/{version}/restore", usr(filesH.RestoreVersion))
+	mux.Handle("DELETE /api/v1/files/{id}/versions/{version}", usr(filesH.DeleteVersion))
+	mux.Handle("GET /api/v1/search", usr(filesH.Search))
+	mux.Handle("GET /api/v1/recent", usr(filesH.Recent))
+	mux.Handle("GET /api/v1/trash", usr(filesH.ListTrash))
+	mux.Handle("DELETE /api/v1/trash", usr(filesH.EmptyTrash))
+	mux.Handle("POST /api/v1/trash/{kind}/{id}/restore", usr(filesH.RestoreTrash))
+	mux.Handle("DELETE /api/v1/trash/{kind}/{id}", usr(filesH.PurgeTrash))
 
 	if d.Uploads != nil {
 		upH := files.NewUploadHandler(filesH, d.Uploads)
-		mux.Handle("POST /api/v1/uploads", h(upH.Create))
-		mux.Handle("GET /api/v1/uploads", h(upH.List))
-		mux.Handle("GET /api/v1/uploads/{id}", h(upH.Get))
-		mux.Handle("PATCH /api/v1/uploads/{id}", h(upH.Append))
-		mux.Handle("POST /api/v1/uploads/{id}/complete", h(upH.Complete))
-		mux.Handle("DELETE /api/v1/uploads/{id}", h(upH.Abort))
+		mux.Handle("POST /api/v1/uploads", usr(upH.Create))
+		mux.Handle("GET /api/v1/uploads", usr(upH.List))
+		mux.Handle("GET /api/v1/uploads/{id}", usr(upH.Get))
+		mux.Handle("PATCH /api/v1/uploads/{id}", usr(upH.Append))
+		mux.Handle("POST /api/v1/uploads/{id}/complete", usr(upH.Complete))
+		mux.Handle("DELETE /api/v1/uploads/{id}", usr(upH.Abort))
 	}
 
-	mux.Handle("POST /api/v1/files/{id}/shares", h(sharingH.Create))
-	mux.Handle("GET /api/v1/files/{id}/shares", h(sharingH.ListForFile))
-	mux.Handle("GET /api/v1/shares", h(sharingH.ListAll))
-	mux.Handle("GET /api/v1/shares/{id}", h(sharingH.Get))
-	mux.Handle("PATCH /api/v1/shares/{id}", h(sharingH.Update))
-	mux.Handle("DELETE /api/v1/shares/{id}", h(sharingH.Revoke))
-	mux.Handle("GET /api/v1/activity", h(activityH.List))
-	mux.Handle("GET /api/v1/files/{id}/activity", h(activityH.ForFile))
+	mux.Handle("POST /api/v1/files/{id}/shares", usr(sharingH.Create))
+	mux.Handle("GET /api/v1/files/{id}/shares", usr(sharingH.ListForFile))
+	mux.Handle("GET /api/v1/shares", usr(sharingH.ListAll))
+	mux.Handle("GET /api/v1/shares/{id}", usr(sharingH.Get))
+	mux.Handle("PATCH /api/v1/shares/{id}", usr(sharingH.Update))
+	mux.Handle("DELETE /api/v1/shares/{id}", usr(sharingH.Revoke))
+	mux.Handle("GET /api/v1/activity", usr(activityH.List))
+	mux.Handle("GET /api/v1/files/{id}/activity", usr(activityH.ForFile))
 
-	pub := func(f httpx.HandlerFunc) http.Handler { return httpx.Handler(log, f) }
 	mux.Handle("GET /api/v1/public/shares/{token}", pub(sharingH.Meta))
 	mux.Handle("POST /api/v1/public/shares/{token}/unlock", pub(sharingH.Unlock))
 	mux.Handle("GET /api/v1/public/shares/{token}/preview", pub(sharingH.Preview))
@@ -133,11 +136,11 @@ func New(d Deps) http.Handler {
 	if d.SyncStore != nil && d.SyncHub != nil {
 		syncH := syncapi.NewHandler(d.Files, d.SyncStore, d.SyncHub, log, d.SyncPingEvery)
 		requireDevice := syncapi.RequireDevice(d.SyncStore, log)
-		dev := func(f httpx.HandlerFunc) http.Handler { return requireDevice(httpx.Handler(log, f)) }
+		dev := func(f httpx.HandlerFunc) http.Handler { return requireDevice(pub(f)) }
 
-		mux.Handle("POST /api/v1/sync/devices", h(syncH.RegisterDevice))
-		mux.Handle("GET /api/v1/sync/devices", h(syncH.ListDevices))
-		mux.Handle("DELETE /api/v1/sync/devices/{id}", h(syncH.RevokeDevice))
+		mux.Handle("POST /api/v1/sync/devices", usr(syncH.RegisterDevice))
+		mux.Handle("GET /api/v1/sync/devices", usr(syncH.ListDevices))
+		mux.Handle("DELETE /api/v1/sync/devices/{id}", usr(syncH.RevokeDevice))
 
 		mux.Handle("GET /api/v1/sync/info", dev(syncH.Info))
 		mux.Handle("GET /api/v1/sync/changes", dev(syncH.Changes))
@@ -155,24 +158,18 @@ func New(d Deps) http.Handler {
 	}
 
 	// Administrator only.
-	adm := func(f httpx.HandlerFunc) http.Handler { return requireAuth(requireAdmin(httpx.Handler(log, f))) }
-	if d.Admin != nil {
-		mux.Handle("GET /api/v1/admin/users", adm(d.Admin.ListUsers))
-		mux.Handle("POST /api/v1/admin/users", adm(authH.AdminCreateUser))
-		mux.Handle("GET /api/v1/admin/users/{id}", adm(d.Admin.GetUser))
-		mux.Handle("GET /api/v1/admin/activity", adm(d.Admin.Activity))
+	mux.Handle("GET /api/v1/admin/users", adm(d.Admin.ListUsers))
+	mux.Handle("POST /api/v1/admin/users", adm(authH.AdminCreateUser))
+	mux.Handle("GET /api/v1/admin/users/{id}", adm(d.Admin.GetUser))
+	mux.Handle("GET /api/v1/admin/activity", adm(d.Admin.Activity))
 
-		mux.Handle("PATCH /api/v1/admin/users/{id}", adm(d.Admin.UpdateUser))
-		mux.Handle("POST /api/v1/admin/users/{id}/revoke-sessions", adm(d.Admin.RevokeSessions))
-		mux.Handle("GET /api/v1/admin/devices", adm(d.Admin.Devices))
-		mux.Handle("DELETE /api/v1/admin/devices/{id}", adm(d.Admin.RevokeDevice))
-		mux.Handle("GET /api/v1/admin/audit", adm(d.Admin.Audit))
-		mux.Handle("GET /api/v1/admin/health", adm(d.Admin.Health))
-		mux.Handle("GET /api/v1/admin/storage/verify", adm(d.Admin.VerifyStorage))
-	} else {
-		mux.Handle("GET /api/v1/admin/users", adm(authH.AdminListUsers))
-		mux.Handle("POST /api/v1/admin/users", adm(authH.AdminCreateUser))
-	}
+	mux.Handle("PATCH /api/v1/admin/users/{id}", adm(d.Admin.UpdateUser))
+	mux.Handle("POST /api/v1/admin/users/{id}/revoke-sessions", adm(d.Admin.RevokeSessions))
+	mux.Handle("GET /api/v1/admin/devices", adm(d.Admin.Devices))
+	mux.Handle("DELETE /api/v1/admin/devices/{id}", adm(d.Admin.RevokeDevice))
+	mux.Handle("GET /api/v1/admin/audit", adm(d.Admin.Audit))
+	mux.Handle("GET /api/v1/admin/health", adm(d.Admin.Health))
+	mux.Handle("GET /api/v1/admin/storage/verify", adm(d.Admin.VerifyStorage))
 
 	mux.Handle("/", httpx.Handler(log, func(w http.ResponseWriter, r *http.Request) error {
 		return apperror.NotFound("not_found", "Resource not found")

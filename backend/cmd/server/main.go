@@ -132,7 +132,7 @@ func run() error {
 	syncHub := syncapi.NewHub(pool, log)
 	presenceSvc := presence.New(pool, syncHub, presence.Config{WebIdle: cfg.PresenceWebIdle})
 	auditStore := audit.NewStore(pool, log)
-	maint := admin.NewMaintenance(10 * time.Minute)
+	maint := admin.NewMaintenance(maintenanceEvery)
 	feat := admin.Features{
 		EncryptionAtRest: keys != nil, Deduplication: cfg.Dedup, RateLimiting: cfg.RateLimitPerMin > 0 || cfg.AuthRateLimitPerMin > 0,
 		HSTS: cfg.HSTS, SessionIdleTTL: int64(cfg.SessionIdleTTL.Seconds()), SecureCookies: cfg.CookieSecure,
@@ -141,13 +141,32 @@ func run() error {
 	if keys != nil {
 		feat.EncryptionKeyID = keys.ActiveKeyID()
 	}
-	adminH := admin.NewHandler(authSvc, pool, presenceSvc, activityStore, cfg.UserQuotaBytes, log).Extend(admin.Ext{
+	adminH := admin.NewHandler(authSvc, pool, presenceSvc, activityStore, cfg.UserQuotaBytes, admin.Ext{
 		Audit: auditStore, Uploads: uploads, Blobs: blobs, Sync: syncStore, StorageDir: cfg.StorageDir,
 		Version: version, Started: time.Now(), Maintenance: maint, Features: feat,
-	})
+	}, log)
 
-	go purgeExpiredSessions(ctx, authSvc, log)
-	go runMaintenance(ctx, filesSvc, sharingSvc, activityStore, cfg.ActivityRetention, syncStore, uploads, auditStore, cfg.AuditRetention, authSvc, cfg.SessionIdleTTL, maint, log)
+	jobs := []func(context.Context){
+		filesSvc.Maintain,
+		uploads.Maintain,
+		sharingSvc.Maintain,
+		logged(log, "expired session cleanup failed", "expired sessions purged", authSvc.PurgeExpiredSessions),
+		logged(log, "idle session cleanup failed", "idle sessions ended", func(ctx context.Context) (int64, error) {
+			return authSvc.ExpireIdleSessions(ctx, cfg.SessionIdleTTL)
+		}),
+		logged(log, "audit log cleanup failed", "old audit entries removed", func(ctx context.Context) (int64, error) {
+			return auditStore.Prune(ctx, cfg.AuditRetention)
+		}),
+		logged(log, "sync history cleanup failed", "old sync tombstones removed", func(ctx context.Context) (int64, error) {
+			return syncStore.PruneTombstones(ctx, time.Now().Add(-syncapi.TombstoneRetention))
+		}),
+	}
+	if cfg.ActivityRetention > 0 {
+		jobs = append(jobs, logged(log, "activity cleanup failed", "old activity entries removed", func(ctx context.Context) (int64, error) {
+			return activityStore.Purge(ctx, time.Now().Add(-cfg.ActivityRetention))
+		}))
+	}
+	go runMaintenance(ctx, maintenanceEvery, maint, jobs)
 	go syncHub.Run(ctx)
 
 	srv := &http.Server{
@@ -198,57 +217,32 @@ func run() error {
 	return nil
 }
 
-func purgeExpiredSessions(ctx context.Context, svc *auth.Service, log *slog.Logger) {
-	tick := time.NewTicker(time.Hour)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-			n, err := svc.PurgeExpiredSessions(ctx)
-			if err != nil {
-				log.Error("purge expired sessions failed", "error", err)
-				continue
-			}
-			if n > 0 {
-				log.Info("purged expired sessions", "count", n)
-			}
+// maintenanceEvery is how often the maintenance pass runs; the admin dashboard reports against the same interval.
+const maintenanceEvery = 10 * time.Minute
+
+// logged adapts a cleanup that returns how many things it removed into a maintenance job that logs the outcome.
+func logged[N ~int | ~int64](log *slog.Logger, failMsg, doneMsg string, fn func(context.Context) (N, error)) func(context.Context) {
+	return func(ctx context.Context) {
+		n, err := fn(ctx)
+		switch {
+		case err != nil:
+			log.Error(failMsg, "error", err)
+		case n > 0:
+			log.Info(doneMsg, "count", n)
 		}
 	}
 }
 
-func runMaintenance(ctx context.Context, svc *files.Service, shares *sharing.Service, act *activity.Store, activityKeep time.Duration, syncs *syncapi.Store, uploads *files.Uploads, auditLog *audit.Store, auditKeep time.Duration, authSvc *auth.Service, idle time.Duration, status *admin.Maintenance, log *slog.Logger) {
+// runMaintenance runs every job once at start-up and then every interval until ctx ends, marking each finished pass on status.
+func runMaintenance(ctx context.Context, every time.Duration, status *admin.Maintenance, jobs []func(context.Context)) {
 	pass := func() {
-		svc.Maintain(ctx)
-		uploads.Maintain(ctx)
-		shares.Maintain(ctx)
-		if n, err := authSvc.ExpireIdleSessions(ctx, idle); err != nil {
-			log.Error("idle session cleanup failed", "error", err)
-		} else if n > 0 {
-			log.Info("idle sessions ended", "count", n)
-		}
-		if n, err := auditLog.Prune(ctx, auditKeep); err != nil {
-			log.Error("audit log cleanup failed", "error", err)
-		} else if n > 0 {
-			log.Info("old audit entries removed", "count", n)
+		for _, job := range jobs {
+			job(ctx)
 		}
 		status.Done()
-		if n, err := syncs.PruneTombstones(ctx, time.Now().Add(-syncapi.TombstoneRetention)); err != nil {
-			log.Error("sync history cleanup failed", "error", err)
-		} else if n > 0 {
-			log.Info("old sync tombstones removed", "count", n)
-		}
-		if activityKeep > 0 {
-			if n, err := act.Purge(ctx, time.Now().Add(-activityKeep)); err != nil {
-				log.Error("activity cleanup failed", "error", err)
-			} else if n > 0 {
-				log.Info("old activity entries removed", "count", n)
-			}
-		}
 	}
 	pass()
-	tick := time.NewTicker(10 * time.Minute)
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
 		select {

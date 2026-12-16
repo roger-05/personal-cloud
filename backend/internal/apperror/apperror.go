@@ -83,3 +83,34 @@ func From(err error) *Error {
 	}
 	return Internal(err)
 }
+
+// Rule says which API error a domain sentinel surfaces as.
+type Rule struct {
+	Target  error
+	Status  int
+	Code    string
+	Message string
+}
+
+// Map builds a Rule.
+func Map(target error, status int, code, message string) Rule {
+	return Rule{Target: target, Status: status, Code: code, Message: message}
+}
+
+// Translate converts a domain error into an API error: nil stays nil, an existing *Error passes through, the first
+// rule whose Target matches wins, and anything else becomes an internal error.
+func Translate(err error, rules []Rule) error {
+	var ae *Error
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &ae):
+		return err
+	}
+	for _, r := range rules {
+		if errors.Is(err, r.Target) {
+			return New(r.Status, r.Code, r.Message)
+		}
+	}
+	return Internal(err)
+}

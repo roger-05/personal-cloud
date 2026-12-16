@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"hash"
 	"io"
 	"log/slog"
@@ -20,6 +18,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/auth"
 	"github.com/roger-05/personal-cloud/backend/internal/files"
 	"github.com/roger-05/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/ids"
 )
 
 const (
@@ -43,25 +42,13 @@ func NewHandler(fs *files.Service, st *Store, hub *Hub, log *slog.Logger, pingEv
 	return &Handler{files: fs, store: st, hub: hub, log: log, pingEvery: pingEvery}
 }
 
-func ownerID(r *http.Request) (string, error) {
-	u, ok := auth.UserFromContext(r.Context())
-	if !ok {
-		return "", apperror.Unauthorized("unauthenticated", "Authentication required")
-	}
-	return u.ID, nil
+var errorRules = []apperror.Rule{
+	apperror.Map(errNotFound, http.StatusNotFound, "not_found", "Not found"),
+	apperror.Map(ErrCursorExpired, http.StatusGone, "cursor_expired", "The cursor is outside the retained history; re-read the whole tree"),
+	apperror.Map(ErrCursorAhead, http.StatusGone, "cursor_expired", "The cursor is outside the retained history; re-read the whole tree"),
 }
 
-func mapStoreErr(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, errNotFound):
-		return apperror.NotFound("not_found", "Not found")
-	case errors.Is(err, ErrCursorExpired), errors.Is(err, ErrCursorAhead):
-		return apperror.New(http.StatusGone, "cursor_expired", "The cursor is outside the retained history; re-read the whole tree")
-	}
-	return apperror.Internal(err)
-}
+func mapStoreErr(err error) error { return apperror.Translate(err, errorRules) }
 
 type deviceRequest struct {
 	Name          string `json:"name"`
@@ -70,7 +57,7 @@ type deviceRequest struct {
 }
 
 func (h *Handler) RegisterDevice(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -92,7 +79,7 @@ func (h *Handler) RegisterDevice(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) ListDevices(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -105,7 +92,7 @@ func (h *Handler) ListDevices(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) RevokeDevice(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -121,7 +108,7 @@ func (h *Handler) RevokeDevice(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) RevokeSelf(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -163,7 +150,7 @@ func pageSize(r *http.Request) int {
 }
 
 func (h *Handler) Changes(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -180,12 +167,12 @@ func (h *Handler) Changes(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) Tree(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
 	after := r.URL.Query().Get("after")
-	if after != "" && !files.IsID(after) {
+	if after != "" && !ids.Valid(after) {
 		return apperror.BadRequest("invalid_after", "after must be an id from a previous page")
 	}
 	page, err := h.store.Tree(r.Context(), o, after, pageSize(r))
@@ -197,7 +184,7 @@ func (h *Handler) Tree(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) GetEntry(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -231,7 +218,7 @@ func optionalID(v string) *string {
 }
 
 func (h *Handler) CreateFolder(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -285,7 +272,7 @@ func declaredSHA(r *http.Request) (string, error) {
 
 // CreateFile uploads a new file: POST ?parent_id=&name= with the raw bytes as the body.
 func (h *Handler) CreateFile(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -322,7 +309,7 @@ func versionConflict(cur Entry) error {
 
 // PutContent uploads a new version of a file, but only if the file is still at base_version.
 func (h *Handler) PutContent(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -358,34 +345,16 @@ func (h *Handler) PutContent(w http.ResponseWriter, r *http.Request) error {
 	return h.reply(w, r, o, id, http.StatusOK, false)
 }
 
-type optionalParent struct {
-	Set bool
-	ID  *string
-}
-
-func (o *optionalParent) UnmarshalJSON(b []byte) error {
-	o.Set = true
-	if string(b) == "null" {
-		return nil
-	}
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return err
-	}
-	o.ID = &s
-	return nil
-}
-
 // Move renames and/or moves a file or folder, but only if it is still at base_revision.
 func (h *Handler) Move(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
 	var req struct {
-		Name         *string        `json:"name"`
-		ParentID     optionalParent `json:"parent_id"`
-		BaseRevision *int64         `json:"base_revision"`
+		Name         *string         `json:"name"`
+		ParentID     files.ParentRef `json:"parent_id"`
+		BaseRevision *int64          `json:"base_revision"`
 	}
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
@@ -402,7 +371,7 @@ func (h *Handler) Move(w http.ResponseWriter, r *http.Request) error {
 		return apperror.NotFound("not_found", "Item not found")
 	}
 	ctx := files.WithGuard(r.Context(), files.RequireRevision(cur.Kind, id, *req.BaseRevision))
-	parent := files.ParentRef{Set: req.ParentID.Set, ID: req.ParentID.ID}
+	parent := req.ParentID
 	if cur.Kind == "folder" {
 		_, err = h.files.UpdateFolder(ctx, o, id, req.Name, parent)
 	} else {
@@ -416,7 +385,7 @@ func (h *Handler) Move(w http.ResponseWriter, r *http.Request) error {
 
 // DeleteFile moves a file to the trash, but only if it is still at base_version: a device that deleted its copy of version 3 must not remove...
 func (h *Handler) DeleteFile(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -434,7 +403,7 @@ func (h *Handler) DeleteFile(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) DeleteFolder(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -449,7 +418,7 @@ func (h *Handler) DeleteFolder(w http.ResponseWriter, r *http.Request) error {
 
 // Content streams a file's bytes.
 func (h *Handler) Content(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}
@@ -483,7 +452,7 @@ const (
 )
 
 func (h *Handler) WS(w http.ResponseWriter, r *http.Request) error {
-	o, err := ownerID(r)
+	o, err := auth.UserID(r)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/activity"
 	"github.com/roger-05/personal-cloud/backend/internal/apperror"
 	"github.com/roger-05/personal-cloud/backend/internal/auth"
+	"github.com/roger-05/personal-cloud/backend/internal/ids"
 )
 
 // Actor is the signed-in user as the policy sees them.
@@ -50,7 +51,7 @@ type Access struct {
 }
 
 func (s *Service) FileOwner(ctx context.Context, id string) (string, error) {
-	if !IsID(id) {
+	if !ids.Valid(id) {
 		return "", mapError(ErrNotFound)
 	}
 	o, err := s.store.FileOwner(ctx, id)
@@ -58,7 +59,7 @@ func (s *Service) FileOwner(ctx context.Context, id string) (string, error) {
 }
 
 func (s *Service) FolderOwner(ctx context.Context, id string) (string, error) {
-	if !IsID(id) {
+	if !ids.Valid(id) {
 		return "", mapError(ErrNotFound)
 	}
 	o, err := s.store.FolderOwner(ctx, id)
@@ -67,7 +68,7 @@ func (s *Service) FolderOwner(ctx context.Context, id string) (string, error) {
 
 // Owner returns a user's public profile; users that do not exist or are disabled are not found.
 func (s *Service) Owner(ctx context.Context, id string) (OwnerInfo, error) {
-	if !IsID(id) {
+	if !ids.Valid(id) {
 		return OwnerInfo{}, mapError(ErrNotFound)
 	}
 	o, err := s.store.GetOwner(ctx, id)
@@ -120,7 +121,7 @@ func (h *Handler) forSpace(r *http.Request, ownerID string, write bool) (Access,
 	if ownerID == "" || ownerID == "me" || ownerID == a.ID {
 		return h.access(r, a, a.ID, write)
 	}
-	if !IsID(ownerID) {
+	if !ids.Valid(ownerID) {
 		return Access{}, apperror.Validation(map[string]string{"owner_id": "must be a user id"})
 	}
 	if _, err := h.svc.Owner(r.Context(), ownerID); err != nil {
@@ -133,15 +134,15 @@ func (h *Handler) forParent(r *http.Request, parent *string, ownerID string, wri
 	if parent == nil {
 		return h.forSpace(r, ownerID, write)
 	}
-	if !IsID(*parent) {
+	if !ids.Valid(*parent) {
 		return Access{}, apperror.Validation(map[string]string{"parent_id": "must be a folder id or null"})
 	}
 	return h.forFolder(r, *parent, write)
 }
 
 // checkMoveTarget validates the destination of a move.
-func (h *Handler) checkMoveTarget(r *http.Request, acc Access, p optionalParent) error {
-	if !p.Set || p.ID == nil || !IsID(*p.ID) {
+func (h *Handler) checkMoveTarget(r *http.Request, acc Access, p ParentRef) error {
+	if !p.Set || p.ID == nil || !ids.Valid(*p.ID) {
 		return nil
 	}
 	po, err := h.svc.FolderOwner(r.Context(), *p.ID)

@@ -1,7 +1,9 @@
 package files
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"mime"
 	"net/http"
@@ -84,6 +86,20 @@ const (
 type ParentRef struct {
 	Set bool
 	ID  *string
+}
+
+// UnmarshalJSON records that the field was present (Set) and whether it held a folder id or null (top level).
+func (p *ParentRef) UnmarshalJSON(b []byte) error {
+	p.Set, p.ID = true, nil
+	if string(bytes.TrimSpace(b)) == "null" {
+		return nil
+	}
+	var id string
+	if err := json.Unmarshal(b, &id); err != nil {
+		return err
+	}
+	p.ID = &id
+	return nil
 }
 
 var (
@@ -215,7 +231,22 @@ type NewFile struct {
 }
 
 // Store is the persistence port for this module.
+// Store is everything the Service needs from persistence, grouped by concern.
 type Store interface {
+	TreeStore
+	TrashStore
+	VersionStore
+	SearchStore
+	OwnerStore
+	BlobQueue
+
+	LogActivity(ctx context.Context, e activity.Event) error
+	// GetLiveFile returns a live file regardless of owner.
+	GetLiveFile(ctx context.Context, id string) (File, error)
+}
+
+// TreeStore reads and mutates the folder tree and the files in it.
+type TreeStore interface {
 	GetFolder(ctx context.Context, owner, id string) (Folder, error)
 	Breadcrumbs(ctx context.Context, owner, folderID string) ([]Crumb, error)
 	ListFolders(ctx context.Context, owner string, parent *string) ([]Folder, error)
@@ -225,48 +256,51 @@ type Store interface {
 
 	CreateFolder(ctx context.Context, owner string, parent *string, name string) (Folder, error)
 	UpdateFolder(ctx context.Context, owner, id string, newName *string, parent ParentRef) (Folder, error)
-	// File mutations.
 	CreateFile(ctx context.Context, nf NewFile, policy ConflictPolicy) (File, error)
 	UpdateFile(ctx context.Context, owner, id string, newName *string, parent ParentRef) (File, error)
+}
 
-	// Trash (soft delete).
+// TrashStore implements soft delete and permanent removal.
+type TrashStore interface {
 	TrashFile(ctx context.Context, owner, id string) error
-
 	TrashFolder(ctx context.Context, owner, id string) (int64, error)
 	ListTrash(ctx context.Context, owner string) ([]TrashEntry, error)
 	RestoreTrash(ctx context.Context, owner string, kind TrashKind, id string) (Restored, error)
-
 	PurgeTrash(ctx context.Context, owner string, kind TrashKind, id string) (int64, error)
 	EmptyTrash(ctx context.Context, owner string) (int64, error)
 	// PurgeExpiredTrash permanently deletes entries trashed before cutoff, across all owners, handling at most limit entries per call.
 	PurgeExpiredTrash(ctx context.Context, cutoff time.Time, limit int) (int, error)
-
 	DiscardFile(ctx context.Context, owner, id string) error
+}
 
+// VersionStore manages a file's version history.
+type VersionStore interface {
 	ListVersions(ctx context.Context, owner, fileID string) ([]Version, error)
 	GetVersion(ctx context.Context, owner, fileID string, number int) (Version, error)
-
 	AddVersion(ctx context.Context, owner, fileID string, nv NewVersion) (File, Version, error)
 	DeleteVersion(ctx context.Context, owner, fileID string, number int) error
 	// UndoVersion removes the newest version and points the file back at the one before it.
 	UndoVersion(ctx context.Context, owner, fileID string, number int) error
 	// PruneOldVersions purges non-current versions created before cutoff.
 	PruneOldVersions(ctx context.Context, cutoff time.Time, limit int) (int, error)
+}
 
+// SearchStore answers search and recent-file queries.
+type SearchStore interface {
 	Search(ctx context.Context, owner string, q SearchQuery) (SearchResult, error)
 	Recent(ctx context.Context, owner string, limit int) ([]SearchItem, error)
+}
 
-	LogActivity(ctx context.Context, e activity.Event) error
-	// GetLiveFile returns a live file regardless of owner.
-	GetLiveFile(ctx context.Context, id string) (File, error)
-
-	// Ownership lookups for the shared-access policy.
+// OwnerStore resolves who owns what, for the shared-access policy.
+type OwnerStore interface {
 	FileOwner(ctx context.Context, id string) (string, error)
 	FolderOwner(ctx context.Context, id string) (string, error)
-
 	GetOwner(ctx context.Context, id string) (OwnerInfo, error)
 	ListOwners(ctx context.Context) ([]OwnerInfo, error)
+}
 
+// BlobQueue is the list of stored objects waiting to be deleted from disk.
+type BlobQueue interface {
 	PendingDeletions(ctx context.Context, limit int) ([]string, error)
 	ForgetDeletions(ctx context.Context, storageIDs []string) error
 }

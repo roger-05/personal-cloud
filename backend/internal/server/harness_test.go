@@ -147,7 +147,6 @@ func newEnvWith(t *testing.T, quota int64, o envOptions) *testEnv {
 	activityStore := activity.NewStore(pool)
 	presenceSvc := presence.New(pool, syncHub, presence.Config{WebIdle: o.presenceIdle})
 	auditStore := audit.NewStore(pool, log)
-	adminH := adminapi.NewHandler(authSvc, pool, presenceSvc, activityStore, quota, log)
 	var upKeys *blobcrypt.Keyring
 	if os, ok := blobSvc.(*objstore.Store); ok {
 		upKeys = os.Keys()
@@ -161,18 +160,16 @@ func newEnvWith(t *testing.T, quota int64, o envOptions) *testEnv {
 	if o.cfg != nil {
 		o.cfg(&cfgv)
 	}
-	adminH.Extend(adminapi.Ext{
+	ext := adminapi.Ext{
 		Audit: auditStore, Uploads: uploads, Sync: syncStore, StorageDir: storage, Version: "test",
 		Started: time.Now(), Maintenance: adminapi.NewMaintenance(10 * time.Minute),
 		Features: adminapi.Features{Deduplication: mode == "dedup" || mode == "encdedup", EncryptionAtRest: upKeys != nil},
-	})
-	if bs, ok := blobSvc.(*objstore.Store); ok {
-		adminH.Extend(adminapi.Ext{
-			Audit: auditStore, Uploads: uploads, Blobs: bs, Sync: syncStore, StorageDir: storage, Version: "test",
-			Started: time.Now(), Maintenance: adminapi.NewMaintenance(10 * time.Minute),
-			Features: adminapi.Features{Deduplication: bs.Deduplicating(), EncryptionAtRest: bs.Encrypting()},
-		})
 	}
+	if bs, ok := blobSvc.(*objstore.Store); ok {
+		ext.Blobs = bs
+		ext.Features = adminapi.Features{Deduplication: bs.Deduplicating(), EncryptionAtRest: bs.Encrypting()}
+	}
+	adminH := adminapi.NewHandler(authSvc, pool, presenceSvc, activityStore, quota, ext, log)
 	h := New(Deps{
 		Audit:   auditStore,
 		Uploads: uploads,

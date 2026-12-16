@@ -3,10 +3,8 @@ package sharing
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -18,6 +16,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/apperror"
 	"github.com/roger-05/personal-cloud/backend/internal/auth"
 	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/ids"
 )
 
 // Config holds the policy knobs.
@@ -52,22 +51,12 @@ func newToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
-func hashToken(t string) []byte { h := sha256.Sum256([]byte(t)); return h[:] }
-
-func mapError(err error) error {
-	var ae *apperror.Error
-	switch {
-	case err == nil:
-		return nil
-	case errors.As(err, &ae):
-		return err
-	case errors.Is(err, ErrNotFound):
-		return apperror.NotFound("not_found", "Not found")
-	case errors.Is(err, ErrRevoked):
-		return apperror.Conflict("share_revoked", "This link has been revoked and can no longer be changed")
-	}
-	return apperror.Internal(err)
+var errorRules = []apperror.Rule{
+	apperror.Map(ErrNotFound, 404, "not_found", "Not found"),
+	apperror.Map(ErrRevoked, 409, "share_revoked", "This link has been revoked and can no longer be changed"),
 }
+
+func mapError(err error) error { return apperror.Translate(err, errorRules) }
 
 func status(x record, now time.Time) string {
 	switch {
@@ -127,7 +116,7 @@ func (s *Service) resolveExpiry(o Optional[time.Time]) (*time.Time, error) {
 }
 
 func (s *Service) Create(ctx context.Context, owner, fileID string, in CreateInput) (Share, error) {
-	if !files.IsID(fileID) {
+	if !ids.Valid(fileID) {
 		return Share{}, mapError(ErrNotFound)
 	}
 	exp, err := s.resolveExpiry(in.ExpiresAt)
@@ -161,7 +150,7 @@ func (s *Service) Create(ctx context.Context, owner, fileID string, in CreateInp
 }
 
 func (s *Service) List(ctx context.Context, owner, fileID string) ([]Share, error) {
-	if fileID != "" && !files.IsID(fileID) {
+	if fileID != "" && !ids.Valid(fileID) {
 		return nil, mapError(ErrNotFound)
 	}
 	rs, err := s.store.list(ctx, owner, fileID)
@@ -176,7 +165,7 @@ func (s *Service) List(ctx context.Context, owner, fileID string) ([]Share, erro
 }
 
 func (s *Service) Get(ctx context.Context, owner, id string) (Share, error) {
-	if !files.IsID(id) {
+	if !ids.Valid(id) {
 		return Share{}, mapError(ErrNotFound)
 	}
 	x, err := s.store.get(ctx, owner, id)
@@ -193,7 +182,7 @@ type UpdateInput struct {
 }
 
 func (s *Service) Update(ctx context.Context, owner, id string, in UpdateInput) (Share, error) {
-	if !files.IsID(id) {
+	if !ids.Valid(id) {
 		return Share{}, mapError(ErrNotFound)
 	}
 	if !in.Password.Set && in.AllowDownload == nil && !in.ExpiresAt.Set {
@@ -237,7 +226,7 @@ func (s *Service) Update(ctx context.Context, owner, id string, in UpdateInput) 
 }
 
 func (s *Service) Revoke(ctx context.Context, owner, id string) error {
-	if !files.IsID(id) {
+	if !ids.Valid(id) {
 		return mapError(ErrNotFound)
 	}
 	return mapError(s.store.revoke(ctx, owner, id))
@@ -276,7 +265,7 @@ func (s *Service) Resolve(ctx context.Context, token, unlockCookie string) (*Acc
 	}
 	a := &Access{rec: x, Unlocked: x.PasswordHash == nil}
 	if !a.Unlocked && unlockCookie != "" {
-		ok, err := s.store.sessionValid(ctx, x.ID, hashToken(unlockCookie), s.now())
+		ok, err := s.store.sessionValid(ctx, x.ID, auth.HashToken(unlockCookie), s.now())
 		if err != nil {
 			return nil, apperror.Internal(err)
 		}
@@ -313,7 +302,7 @@ func (s *Service) Unlock(ctx context.Context, a *Access, password string) (strin
 	if err != nil {
 		return "", apperror.Internal(err)
 	}
-	if err := s.store.createSession(ctx, a.rec.ID, hashToken(tok), now.Add(UnlockSessionTTL)); err != nil {
+	if err := s.store.createSession(ctx, a.rec.ID, auth.HashToken(tok), now.Add(UnlockSessionTTL)); err != nil {
 		return "", apperror.Internal(err)
 	}
 	return tok, nil

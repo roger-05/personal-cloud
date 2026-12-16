@@ -3,7 +3,6 @@ package syncapi
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/roger-05/personal-cloud/backend/internal/auth"
 	"github.com/roger-05/personal-cloud/backend/internal/user"
 )
 
@@ -21,8 +21,6 @@ type Store struct{ pool *pgxpool.Pool }
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 const tokenPrefix = "pcd_"
-
-func hashToken(t string) []byte { h := sha256.Sum256([]byte(t)); return h[:] }
 
 // CreateDevice registers a device and returns its secret.
 func (s *Store) CreateDevice(ctx context.Context, owner, name, platform, clientVersion string) (Device, string, error) {
@@ -35,7 +33,7 @@ func (s *Store) CreateDevice(ctx context.Context, owner, name, platform, clientV
 	err := s.pool.QueryRow(ctx, `INSERT INTO sync_devices (owner_id, name, platform, client_version, token_hash)
 		VALUES ($1::uuid, $2, $3, $4, $5)
 		RETURNING id::text, name, platform, client_version, created_at, last_seen_at, revoked_at`,
-		owner, name, platform, clientVersion, hashToken(token)).
+		owner, name, platform, clientVersion, auth.HashToken(token)).
 		Scan(&d.ID, &d.Name, &d.Platform, &d.ClientVersion, &d.CreatedAt, &d.LastSeenAt, &d.RevokedAt)
 	return d, token, err
 }
@@ -47,7 +45,7 @@ func (s *Store) Authenticate(ctx context.Context, token string) (Device, user.Us
 	err := s.pool.QueryRow(ctx, `SELECT d.id::text, d.name, d.platform, d.client_version, d.created_at, d.last_seen_at,
 			u.id::text, u.email, u.display_name, u.role, u.is_active, u.created_at
 		FROM sync_devices d JOIN users u ON u.id = d.owner_id
-		WHERE d.token_hash = $1 AND d.revoked_at IS NULL AND u.is_active`, hashToken(token)).
+		WHERE d.token_hash = $1 AND d.revoked_at IS NULL AND u.is_active`, auth.HashToken(token)).
 		Scan(&d.ID, &d.Name, &d.Platform, &d.ClientVersion, &d.CreatedAt, &d.LastSeenAt,
 			&u.ID, &u.Email, &u.DisplayName, &role, &u.IsActive, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {

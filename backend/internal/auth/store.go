@@ -38,6 +38,7 @@ type Store interface {
 	// CreateUser inserts a user.
 	CreateUser(ctx context.Context, nu NewUser, registrationOpen bool) (user.User, error)
 	GetUserByEmail(ctx context.Context, email string) (user.User, error)
+	GetUserByID(ctx context.Context, id string) (user.User, error)
 	ListUsers(ctx context.Context) ([]user.User, error)
 	HasUsers(ctx context.Context) (bool, error)
 
@@ -148,6 +149,17 @@ func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (user.
 		return user.User{}, fmt.Errorf("get user by email: %w", err)
 	}
 	u.Role = user.Role(role)
+	return u, nil
+}
+
+func (s *PostgresStore) GetUserByID(ctx context.Context, id string) (user.User, error) {
+	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1::uuid`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return user.User{}, ErrNotFound
+	}
+	if err != nil {
+		return user.User{}, fmt.Errorf("get user by id: %w", err)
+	}
 	return u, nil
 }
 

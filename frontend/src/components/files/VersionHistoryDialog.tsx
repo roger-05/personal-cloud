@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/Icon';
-import { api, uploadVersionAuto, versionDownloadUrl, type FileItem, type FileVersion } from '@/lib/api';
+import { api, versionDownloadUrl, type FileItem, type FileVersion } from '@/lib/api';
+import { uploadVersionAuto } from '@/lib/transfer';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { Modal, errorText } from './Dialogs';
 

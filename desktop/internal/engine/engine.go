@@ -430,9 +430,7 @@ func (e *Engine) prepare() error {
 // Run synchronizes until ctx ends.
 func (e *Engine) Run(ctx context.Context) error {
 	if err := e.prepare(); err != nil {
-		e.mu.Lock()
-		e.state, e.lastErr = "error", err.Error()
-		e.mu.Unlock()
+		e.fail("error", err.Error())
 		return err
 	}
 	e.cleanOldTrash()
@@ -527,9 +525,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case err := <-authFailed:
-			e.mu.Lock()
-			e.state, e.lastErr = "error", err.Error()
-			e.mu.Unlock()
+			e.fail("error", err.Error())
 			e.event("error", "this device is no longer authorised: %v (sign in again with `pcsync login`)", err)
 			return err
 		case <-e.wake:
@@ -587,9 +583,7 @@ func (e *Engine) Run(ctx context.Context) error {
 			}
 			e.signal()
 		case api.IsStatus(err, 401):
-			e.mu.Lock()
-			e.state, e.lastErr = "error", "the server rejected this device's token"
-			e.mu.Unlock()
+			e.fail("error", "the server rejected this device's token")
 			return err
 		default:
 			e.mu.Lock()
@@ -735,4 +729,11 @@ func (e *Engine) cleanOldTrash() {
 			_ = os.Remove(e.metaDir("tmp", ent.Name()))
 		}
 	}
+}
+
+// fail records a failure state and its message for the status display.
+func (e *Engine) fail(state, msg string) {
+	e.mu.Lock()
+	e.state, e.lastErr = state, msg
+	e.mu.Unlock()
 }

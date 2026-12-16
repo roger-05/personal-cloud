@@ -249,6 +249,15 @@ func UserFromContext(ctx context.Context) (user.User, bool) {
 	return u, ok
 }
 
+// UserID returns the signed-in user's id, or the 401 error every authenticated handler reports without one.
+func UserID(r *http.Request) (string, error) {
+	u, ok := UserFromContext(r.Context())
+	if !ok {
+		return "", apperror.Unauthorized("unauthenticated", "Authentication required")
+	}
+	return u.ID, nil
+}
+
 func ContextWithUser(ctx context.Context, u user.User) context.Context {
 	return context.WithValue(ctx, userCtxKey{}, u)
 }
