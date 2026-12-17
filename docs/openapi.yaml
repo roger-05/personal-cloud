@@ -395,33 +395,204 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
-  /library:
+  /share/users:
     get:
-      tags: [Folders]
-      summary: Everyone whose files can be browsed
-      description: >-
-        Shared access: every signed-in user can view and download every user's
-        files, but can change only their own (administrators can change anyone's).
-        Browse another user's top level with `GET /folders/root?owner_id=`.
-        Only ids and display names are returned, never email addresses.
-      operationId: library
-      security:
-        - cookieAuth: []
+      tags: [Sharing]
+      summary: People I can share with
+      description: Registered, enabled users other than the caller. Ids and display names only; never email addresses.
+      operationId: shareUsers
+      security: [{cookieAuth: []}]
       responses:
-        "200":
-          description: The users
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [owners]
-                properties:
-                  owners:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Owner"
-        "401":
-          $ref: "#/components/responses/Error"
+        "200": {description: The users}
+  /share/mine:
+    get:
+      tags: [Sharing]
+      summary: What I have shared, and with whom
+      description: Folders shared with chosen users, people I opened all folders to, and people who redeemed my key.
+      operationId: shareMine
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: My shares}
+  /share/with-me:
+    get:
+      tags: [Sharing]
+      summary: What others have opened to me
+      operationId: shareWithMe
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: Owners with the folders (or whole space) opened to the caller}
+  /share/folders:
+    post:
+      tags: [Sharing]
+      summary: Share one of my folders with users
+      description: >-
+        Read-only access to the folder and everything under it, including folders created later. Idempotent.
+        A folder that is not the caller's is "not found", whoever the caller is.
+      operationId: shareFolder
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [folder_id, user_ids]
+              properties:
+                folder_id: {type: string, format: uuid}
+                user_ids: {type: array, minItems: 1, maxItems: 50, items: {type: string, format: uuid}}
+      responses:
+        "204": {description: Shared}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /share/folders/{folder_id}/users/{user_id}:
+    delete:
+      tags: [Sharing]
+      summary: Stop sharing a folder with one user
+      description: Takes effect immediately and touches no other share.
+      operationId: revokeFolderShare
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: folder_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: user_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Revoked}
+        "404": {$ref: "#/components/responses/Error"}
+  /share/all:
+    post:
+      tags: [Sharing]
+      summary: Open all of my folders to users
+      operationId: shareAll
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_ids]
+              properties:
+                user_ids: {type: array, minItems: 1, maxItems: 50, items: {type: string, format: uuid}}
+      responses:
+        "204": {description: Shared}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /share/all/users/{user_id}:
+    delete:
+      tags: [Sharing]
+      summary: Remove one user's all-folders access
+      operationId: revokeAllShare
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Revoked}
+        "404": {$ref: "#/components/responses/Error"}
+  /share/key-holders/{user_id}:
+    delete:
+      tags: [Sharing]
+      summary: Remove one person's access gained through my key
+      operationId: revokeKeyHolder
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Revoked}
+        "404": {$ref: "#/components/responses/Error"}
+  /share/key:
+    get:
+      tags: [Sharing]
+      summary: My sharing key
+      description: "`key` is null if none was generated yet, or if it can no longer be shown after the server secret changed."
+      operationId: sharingKey
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: The key, if any}
+    post:
+      tags: [Sharing]
+      summary: Generate or replace my sharing key
+      description: >-
+        The key is created by the server; the request body is ignored, so a key can never be chosen. The previous key stops working at once and
+        everyone who used it loses that access. Explicit folder shares are unaffected.
+      operationId: regenerateSharingKey
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: The new key}
+  /share/key/redeem:
+    post:
+      tags: [Sharing]
+      summary: Use someone else's key
+      description: Opens all of that person's folders to the caller, read-only. Every failure is the same 404 `invalid_key`; repeated failures are rate limited (429).
+      operationId: redeemSharingKey
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [key], properties: {key: {type: string}}}
+      responses:
+        "200": {description: The owner whose folders are now open}
+        "404": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /admin/sharing:
+    get:
+      tags: [Sharing]
+      summary: Sharing relationships across all users (administrators)
+      description: Owners, folders and people with access. Never sharing keys or file contents.
+      operationId: adminSharing
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: The relationships}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [Sharing]
+      summary: Grant access on a user's behalf (administrators)
+      description: >-
+        Opens one folder (`folder_id`) or all folders (omitted) of `owner_id` to `grantee_id`. An administrator cannot name themselves as the
+        grantee of another user's files. Audit-logged as `admin.share_granted`.
+      operationId: adminGrantShare
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [owner_id, grantee_id]
+              properties:
+                owner_id: {type: string, format: uuid}
+                grantee_id: {type: string, format: uuid}
+                folder_id: {type: string, format: uuid, nullable: true}
+      responses:
+        "204": {description: Granted}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /admin/sharing/{kind}/{id}:
+    delete:
+      tags: [Sharing]
+      summary: Revoke one sharing relationship (administrators)
+      description: "`kind` is `folder` or `space`. Audit-logged as `admin.share_revoked`."
+      operationId: adminRevokeShare
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [folder, space]}}
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Revoked}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /admin/users/{id}/sharing-key/regenerate:
+    post:
+      tags: [Sharing]
+      summary: Regenerate a user's sharing key (administrators)
+      description: Ends the old key immediately. The new key is not returned; only its owner can read it. Audit-logged as `admin.key_regenerated`.
+      operationId: adminRegenerateKey
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Regenerated}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /folders/{id}:
     parameters:
       - $ref: "#/components/parameters/FolderIdOrRoot"

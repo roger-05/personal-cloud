@@ -270,8 +270,8 @@ func TestSearchRejectsBadCriteria(t *testing.T) {
 	if st, _ := alice.search(url.Values{"folder_id": {"not-a-uuid"}}); st != 404 {
 		t.Errorf("malformed folder id: %d", st)
 	}
-	// Anyone may search inside someone else's folder; a folder that does not exist is still a 404.
-	if st, _ := alice.search(url.Values{"folder_id": {bobDir.ID}}); st != 200 {
+	// Somebody else's private folder looks exactly like a folder that does not exist.
+	if st, _ := alice.search(url.Values{"folder_id": {bobDir.ID}}); st != 404 {
 		t.Errorf("foreign folder scope: %d", st)
 	}
 	if st, _ := alice.search(url.Values{"folder_id": {"00000000-0000-0000-0000-000000000000"}}); st != 404 {

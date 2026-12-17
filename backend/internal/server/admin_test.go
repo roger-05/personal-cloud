@@ -212,14 +212,18 @@ func TestActivityRecordsWhoActedAndFlagsAdministrativeActions(t *testing.T) {
 	bob := env.newClient("bob@example.com")
 	f := alice.mustUpload("", "plan.txt", []byte("plan"))
 
+	// Bob reads alice's file only because she shared her folders with him; the administrator has no such access, so cannot touch it.
+	if st, _ := alice.doJSON("POST", "/share/all", map[string]any{"user_ids": []string{bob.ID}}); st != 204 {
+		t.Fatal("share all")
+	}
 	if st, _, _ := bob.download(f.ID); st != 200 {
 		t.Fatal("download")
 	}
-	if st, _ := admin.doJSON("PATCH", "/files/"+f.ID, map[string]any{"name": "plan-v2.txt"}); st != 200 {
-		t.Fatal("rename")
+	if st, _ := admin.doJSON("PATCH", "/files/"+f.ID, map[string]any{"name": "plan-v2.txt"}); st != 404 {
+		t.Fatal("admin rename must be refused")
 	}
-	if st, _ := admin.doJSON("DELETE", "/files/"+f.ID, nil); st != 204 {
-		t.Fatal("delete")
+	if st, _ := admin.doJSON("DELETE", "/files/"+f.ID, nil); st != 404 {
+		t.Fatal("admin delete must be refused")
 	}
 	if st, _, _ := admin.get("/admin/users/" + bob.ID); st != 200 {
 		t.Fatal("detail")
@@ -237,9 +241,8 @@ func TestActivityRecordsWhoActedAndFlagsAdministrativeActions(t *testing.T) {
 		t.Fatalf("a download by another user must name them, without the admin flag: %+v", e)
 	}
 	for _, ev := range []string{"file.renamed", "file.trashed"} {
-		e := find(mine, ev)
-		if e == nil || e.ActorID == nil || *e.ActorID != admin.ID || !e.AdminAction {
-			t.Errorf("%s by the administrator must be attributed and flagged: %+v", ev, e)
+		if find(mine, ev) != nil {
+			t.Errorf("%s: the administrator changed alice's file", ev)
 		}
 	}
 
@@ -250,7 +253,7 @@ func TestActivityRecordsWhoActedAndFlagsAdministrativeActions(t *testing.T) {
 			t.Errorf("admin_only returned an unflagged entry: %+v", x)
 		}
 	}
-	for _, ev := range []string{"file.renamed", "file.trashed", "admin.user_viewed"} {
+	for _, ev := range []string{"admin.user_viewed"} {
 		if find(adminOnly, ev) == nil {
 			t.Errorf("admin_only is missing %s: %+v", ev, adminOnly)
 		}

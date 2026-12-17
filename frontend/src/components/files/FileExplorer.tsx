@@ -12,7 +12,6 @@ import { useUploads } from '@/lib/uploads';
 import { ContextMenu, type MenuEntry } from './ContextMenu';
 import { ConfirmDialog, FolderPicker, NameDialog } from './Dialogs';
 import { PreviewModal } from './PreviewModal';
-import { PeopleBar } from './PeopleBar';
 import { SearchBox } from './SearchBox';
 import { ShareDialog } from './ShareDialog';
 import { VersionHistoryDialog } from './VersionHistoryDialog';
@@ -65,8 +64,8 @@ export function FileExplorer({ folderId, ownerId }: { folderId: ParentId; ownerI
   const canModify = data?.permissions.can_modify ?? false;
   const space = data?.owner ?? null;
   const isMine = space?.is_you ?? true;
-  const rootHref = isMine || !space ? '/files' : `/files/owner/${space.id}`;
-  // Only when creating at the top of someone else's space (an administrator) must the owner be named.
+  const rootHref = isMine || !space ? '/files' : '/share';
+  // At the top of somebody else's space (opened to you with their key) the owner must be named.
   const foreignRoot = (parent: ParentId) => (parent === null && space && !space.is_you ? space.id : undefined);
 
   // ---- view preference (read after mount to avoid a hydration mismatch) ----
@@ -376,12 +375,9 @@ export function FileExplorer({ folderId, ownerId }: { folderId: ParentId; ownerI
         handleDrop(e, folderId);
       }}
     >
-      {folderId === null && <PeopleBar currentOwnerId={space?.id} />}
       {data && !isMine && (
         <p className="notice" role="note">
-          {canModify
-            ? `Administrator access: changes you make here affect ${space?.display_name}’s files and are recorded in the activity log.`
-            : `You are viewing ${space?.display_name}’s files. You can preview, download, and copy them to My files, but only ${space?.display_name} can change them.`}
+          {`${space?.display_name} shared these files with you. You can preview, download, and copy them to My files, but only ${space?.display_name} can change them.`}
         </p>
       )}
       <header className="explorer-head">

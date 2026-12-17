@@ -37,7 +37,7 @@ Use the HTTP status first and `code` for details. Typical statuses: 400 bad inpu
 | Health | 2 | `GET /health`, … |
 | Auth | 5 | `GET /setup`, … |
 | Admin | 11 | `GET /admin/users`, … |
-| Folders | 5 | `GET /library`, … |
+| Folders | 5 | `GET /folders/root`, … |
 | Files | 6 | `POST /files`, … |
 | Previews | 2 | `GET /files/{id}/preview`, … |
 | Versions | 5 | `GET /files/{id}/versions`, … |

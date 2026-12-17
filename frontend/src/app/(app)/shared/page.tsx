@@ -38,7 +38,7 @@ export default function SharedPage() {
   return (
     <>
       <header className="page-head">
-        <h1>Shared files</h1>
+        <h1>Links</h1>
         <p className="muted">Links you have created. Anyone holding an active link can open the file, so revoke links you no longer need.</p>
       </header>
 

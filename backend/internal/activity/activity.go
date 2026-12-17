@@ -343,15 +343,15 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, fileID string) er
 	if !ok {
 		return apperror.Unauthorized("unauthenticated", "Authentication required")
 	}
-	// A file's history belongs to the file's owner; only they and administrators may read it (other users can see the file, not who has been...
+	// A file's history belongs to the file's owner and nobody else (shared access shows the file, not who has been...
 	owner := u.ID
 	if fileID != "" && h.fileOwner != nil {
 		o, err := h.fileOwner(r.Context(), fileID)
 		if err != nil {
 			return err
 		}
-		if o != u.ID && !u.IsAdmin() {
-			return apperror.Forbidden("forbidden", "Only the owner or an administrator can see a file's activity")
+		if o != u.ID {
+			return apperror.NotFound("not_found", "Not found")
 		}
 		owner = o
 	}

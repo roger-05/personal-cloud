@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- **Files are now private by default.** Nobody can open another user's files, administrators included. Existing files stay with their owners; anything you relied on seeing from other accounts must now be shared with you.
+- New **Share** page: share chosen folders with chosen users (read-only, includes subfolders), see what others shared with you, and revoke at any time.
+- **Sharing keys**: a system-generated key that opens all of its owner's folders, read-only, for whoever enters it. Generating a new key ends the old one immediately.
+- Administrators can see who shared with whom, revoke or grant access on a user's behalf, and regenerate a user's key. They never see keys or files. All of it is audit-logged, and the activity feed hides other users' file names.
+- Removed the "browse everyone's files" view and administrators' ability to change other users' files.
+- New optional setting `SHARING_KEY_SECRET_FILE`; by default a secret is created in the data folder on first start (not part of `pc backup`; see the backup guide).
+
 ## 1.1.0
 
 - Change your own password in Settings. Other browsers are signed out; desktop devices stay connected.

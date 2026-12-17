@@ -2,7 +2,7 @@ package files
 
 import "testing"
 
-// owner and administrators.
+// only the owner may modify a space; the administrator role adds nothing.
 func TestActorCanModify(t *testing.T) {
 	const alice, bob, root = "alice-id", "bob-id", "admin-id"
 	cases := []struct {
@@ -13,7 +13,7 @@ func TestActorCanModify(t *testing.T) {
 	}{
 		{"owner modifies own", Actor{ID: alice}, alice, true},
 		{"user cannot modify another user's", Actor{ID: bob}, alice, false},
-		{"admin modifies anyone's", Actor{ID: root, Admin: true}, alice, true},
+		{"admin cannot modify anyone else's", Actor{ID: root, Admin: true}, alice, false},
 		{"admin modifies own", Actor{ID: root, Admin: true}, root, true},
 		{"anonymous (no id) modifies nothing", Actor{}, alice, false},
 		{"anonymous admin flag is not enough", Actor{Admin: true}, alice, false},

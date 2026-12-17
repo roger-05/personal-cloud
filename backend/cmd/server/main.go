@@ -2,9 +2,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,6 +27,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/config"
 	"github.com/roger-05/personal-cloud/backend/internal/database"
 	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/grants"
 	"github.com/roger-05/personal-cloud/backend/internal/logging"
 	"github.com/roger-05/personal-cloud/backend/internal/objstore"
 	"github.com/roger-05/personal-cloud/backend/internal/presence"
@@ -127,6 +132,15 @@ func run() error {
 		AppOrigin: cfg.AppOrigin, DefaultExpiry: cfg.ShareDefaultExpiry, MaxExpiry: cfg.ShareMaxExpiry, CookieSecure: cfg.CookieSecure,
 	}, log)
 	activityStore := activity.NewStore(pool)
+	sealSecret, err := loadSharingSecret(cfg)
+	if err != nil {
+		return err
+	}
+	sealer, err := grants.NewSealer(sealSecret)
+	if err != nil {
+		return err
+	}
+	grantStore := grants.NewStore(pool, sealer)
 
 	syncStore := syncapi.NewStore(pool)
 	syncHub := syncapi.NewHub(pool, log)
@@ -177,6 +191,7 @@ func run() error {
 			Auth:     authSvc,
 			Files:    filesSvc,
 			Sharing:  sharingSvc,
+			Grants:   grantStore,
 			Activity: activityStore,
 			Pinger:   pool,
 			Version:  version,
@@ -252,4 +267,35 @@ func runMaintenance(ctx context.Context, every time.Duration, status *admin.Main
 			pass()
 		}
 	}
+}
+
+// loadSharingSecret returns the secret that protects stored sharing keys. An operator can supply one; otherwise a random one is created next to the
+// stored files on first start and reused afterwards.
+func loadSharingSecret(cfg config.Config) ([]byte, error) {
+	path := cfg.SharingKeySecretFile
+	generate := false
+	if path == "" {
+		path = filepath.Join(cfg.StorageDir, "sharing-secret.key")
+		generate = true
+	}
+	b, err := os.ReadFile(path)
+	if err == nil {
+		b = bytes.TrimSpace(b)
+		if len(b) < 16 {
+			return nil, fmt.Errorf("sharing key secret %s is too short (need at least 16 bytes)", path)
+		}
+		return b, nil
+	}
+	if !generate || !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read sharing key secret: %w", err)
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, err
+	}
+	enc := []byte(hex.EncodeToString(raw))
+	if err := os.WriteFile(path, enc, 0o600); err != nil {
+		return nil, fmt.Errorf("create sharing key secret: %w", err)
+	}
+	return enc, nil
 }

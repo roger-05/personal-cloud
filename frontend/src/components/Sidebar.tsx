@@ -18,7 +18,8 @@ const NAV: NavItem[] = [
   { href: '/files', label: 'Files', icon: 'folder' },
   { href: '/recent', label: 'Recent', icon: 'clock' },
   { href: '/search', label: 'Search', icon: 'search' },
-  { href: '/shared', label: 'Shared', icon: 'link' },
+  { href: '/share', label: 'Share', icon: 'users' },
+  { href: '/shared', label: 'Links', icon: 'link' },
   { href: '/activity', label: 'Activity', icon: 'activity' },
   { href: '/trash', label: 'Trash', icon: 'trash' },
   { href: '/settings', label: 'Settings', icon: 'sliders' },
@@ -40,7 +41,7 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
 
       <nav className="sidebar-nav">
         {NAV.filter((item) => !item.adminOnly || user.role === 'admin').map((item) => {
-          const active = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+          const active = item.href === '/' ? pathname === '/' : pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}

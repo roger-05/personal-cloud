@@ -9,7 +9,13 @@ The first account is the administrator. Open **Admin** in the web app.
 - **Storage limit** per user, or back to the default (`USER_QUOTA`).
 - **Revoke sessions / devices** if a laptop is lost.
 
-Everyone with an account can view and download all files on the server. Only the owner or an administrator can change or delete them. Keep `ALLOW_REGISTRATION=false` unless you really want anyone who can reach the server to read everything.
+Files are private to their owner. Administrators have the same file access as everyone else: you can create, change and delete accounts, set limits and revoke access, but you cannot open, download, change or delete another user's files. Keep `ALLOW_REGISTRATION=false` unless you want anyone who can reach the server to be able to create an account.
+
+## Sharing
+
+Open **Share → Admin view**. It lists who has opened what to whom (folder, owner, person, how). You can revoke any entry, grant access to all of one user's folders on their behalf, and regenerate a user's sharing key. You cannot grant yourself access to another user's files, and no screen or API shows sharing keys. Every change is recorded in the audit log (`admin.share_granted`, `admin.share_revoked`, `admin.key_regenerated`).
+
+Sharing keys are stored encrypted with a secret kept in `sharing-secret.key` inside the data folder (or the file named by `SHARING_KEY_SECRET_FILE`). `pc backup` does not include this file. If it is lost (for example after restoring onto a new machine) keys already handed out keep working, but their owners can no longer read them and should generate a new one. Copy the file along with your backup if you want to avoid that.
 
 ## Settings (`.env`)
 
@@ -51,5 +57,6 @@ The Admin page shows storage health, activity, and the audit log (sign-ins, bloc
 ## Known limitations / Future Updates
 
 - Administrators cannot reset another user's password (WILL ADD)
-- Everyone with an account can read every file (see above). There are no private folders (WILL ADD)
+- Files are private by default; anyone with a sharing key can read all of that user's folders (read-only) until the key is regenerated.
+- The server (and so whoever administers the machine) can still read files on disk; there is no end-to-end encryption.
 - No end-to-end encryption, no two-factor sign-in, no email (so no password-reset mail) (MIGHT ADD)

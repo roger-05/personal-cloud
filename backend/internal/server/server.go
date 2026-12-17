@@ -14,6 +14,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/auth"
 	"github.com/roger-05/personal-cloud/backend/internal/config"
 	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/grants"
 	"github.com/roger-05/personal-cloud/backend/internal/health"
 	"github.com/roger-05/personal-cloud/backend/internal/httpx"
 	"github.com/roger-05/personal-cloud/backend/internal/sharing"
@@ -26,6 +27,7 @@ type Deps struct {
 	Auth     *auth.Service
 	Files    *files.Service
 	Sharing  *sharing.Service
+	Grants   *grants.Store
 	Activity *activity.Store
 	Pinger   health.Pinger
 	Version  string
@@ -56,6 +58,11 @@ func New(d Deps) http.Handler {
 	}, log).WithAudit(rec)
 
 	filesH := files.NewHandler(d.Files, log)
+	var grantsH *grants.Handler
+	if d.Grants != nil {
+		filesH.WithGrants(d.Grants)
+		grantsH = grants.NewHandler(d.Grants, rec)
+	}
 	sharingH := sharing.NewHandler(d.Sharing, d.Files, d.Config.CookieSecure, log)
 	activityH := activity.NewHandler(d.Activity, activity.WithFileOwner(d.Files.FileOwner))
 
@@ -92,8 +99,6 @@ func New(d Deps) http.Handler {
 	mux.Handle("DELETE /api/v1/files/{id}", usr(filesH.DeleteFile))
 	mux.Handle("GET /api/v1/storage/usage", usr(filesH.Usage))
 
-	mux.Handle("GET /api/v1/library", usr(filesH.Library))
-
 	mux.Handle("GET /api/v1/files/{id}/preview", usr(filesH.Preview))
 	mux.Handle("GET /api/v1/files/{id}/inline", usr(filesH.Inline))
 	mux.Handle("GET /api/v1/files/{id}/versions", usr(filesH.ListVersions))
@@ -116,6 +121,20 @@ func New(d Deps) http.Handler {
 		mux.Handle("PATCH /api/v1/uploads/{id}", usr(upH.Append))
 		mux.Handle("POST /api/v1/uploads/{id}/complete", usr(upH.Complete))
 		mux.Handle("DELETE /api/v1/uploads/{id}", usr(upH.Abort))
+	}
+
+	if grantsH != nil {
+		mux.Handle("GET /api/v1/share/users", usr(grantsH.Directory))
+		mux.Handle("GET /api/v1/share/mine", usr(grantsH.Mine))
+		mux.Handle("GET /api/v1/share/with-me", usr(grantsH.WithMe))
+		mux.Handle("POST /api/v1/share/folders", usr(grantsH.ShareFolder))
+		mux.Handle("DELETE /api/v1/share/folders/{folder_id}/users/{user_id}", usr(grantsH.RevokeFolderShare))
+		mux.Handle("POST /api/v1/share/all", usr(grantsH.ShareAll))
+		mux.Handle("DELETE /api/v1/share/all/users/{user_id}", usr(grantsH.RevokeSpace(grants.ViaShare)))
+		mux.Handle("DELETE /api/v1/share/key-holders/{user_id}", usr(grantsH.RevokeSpace(grants.ViaKey)))
+		mux.Handle("GET /api/v1/share/key", usr(grantsH.GetKey))
+		mux.Handle("POST /api/v1/share/key", usr(grantsH.RegenerateKey))
+		mux.Handle("POST /api/v1/share/key/redeem", usr(grantsH.Redeem))
 	}
 
 	mux.Handle("POST /api/v1/files/{id}/shares", usr(sharingH.Create))
@@ -170,6 +189,12 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/admin/audit", adm(d.Admin.Audit))
 	mux.Handle("GET /api/v1/admin/health", adm(d.Admin.Health))
 	mux.Handle("GET /api/v1/admin/storage/verify", adm(d.Admin.VerifyStorage))
+	if grantsH != nil {
+		mux.Handle("GET /api/v1/admin/sharing", adm(grantsH.AdminList))
+		mux.Handle("POST /api/v1/admin/sharing", adm(grantsH.AdminGrant))
+		mux.Handle("DELETE /api/v1/admin/sharing/{kind}/{id}", adm(grantsH.AdminRevoke))
+		mux.Handle("POST /api/v1/admin/users/{id}/sharing-key/regenerate", adm(grantsH.AdminRegenerateKey))
+	}
 
 	mux.Handle("/", httpx.Handler(log, func(w http.ResponseWriter, r *http.Request) error {
 		return apperror.NotFound("not_found", "Resource not found")

@@ -49,6 +49,51 @@ export interface OwnerInfo {
   is_you?: boolean;
 }
 
+export interface Person {
+  id: string;
+  display_name: string;
+  email?: string; // only in administrator views
+}
+
+export interface Sharee extends Person {
+  via: 'share' | 'key';
+  created_at: string;
+}
+
+export interface SharedFolder {
+  folder_id: string;
+  name: string;
+  users: Sharee[];
+}
+
+export interface MyShares {
+  folders: SharedFolder[];
+  all_folders: Sharee[]; // people I opened every folder to
+  key_holders: Sharee[]; // people who redeemed my key
+}
+
+export interface SharedWithMe {
+  owner: Person;
+  all: boolean; // the whole space is open to me
+  via: Array<'share' | 'key'>;
+  folders: Array<{ id: string; name: string }>;
+}
+
+export interface SharingKey {
+  key: string;
+  generated_at: string;
+}
+
+export interface SharingRelation {
+  id: string;
+  kind: 'folder' | 'space';
+  via: 'share' | 'key';
+  owner: Person;
+  folder: { id: string; name: string } | null;
+  grantee: Person;
+  created_at: string;
+}
+
 export interface Permissions {
   can_modify: boolean; // rename, move, delete, upload, new versions
   can_upload: boolean;
@@ -407,7 +452,27 @@ export const api = {
       'GET',
       id ? `/folders/${encodeURIComponent(id)}` : `/folders/root${ownerId ? `?owner_id=${encodeURIComponent(ownerId)}` : ''}`,
     ),
-  library: () => request<{ owners: OwnerInfo[] }>('GET', '/library'),
+  // ---- sharing ----
+  shareUsers: () => request<{ users: Person[] }>('GET', '/share/users'),
+  myShares: () => request<MyShares>('GET', '/share/mine'),
+  sharedWithMe: () => request<{ owners: SharedWithMe[] }>('GET', '/share/with-me'),
+  shareFolder: (folderId: string, userIds: string[]) =>
+    request<void>('POST', '/share/folders', { folder_id: folderId, user_ids: userIds }),
+  shareAll: (userIds: string[]) => request<void>('POST', '/share/all', { user_ids: userIds }),
+  revokeFolderShare: (folderId: string, userId: string) =>
+    request<void>('DELETE', `/share/folders/${encodeURIComponent(folderId)}/users/${encodeURIComponent(userId)}`),
+  revokeAllShare: (userId: string) => request<void>('DELETE', `/share/all/users/${encodeURIComponent(userId)}`),
+  revokeKeyHolder: (userId: string) => request<void>('DELETE', `/share/key-holders/${encodeURIComponent(userId)}`),
+  sharingKey: () => request<{ key: SharingKey | null }>('GET', '/share/key'),
+  regenerateSharingKey: () => request<{ key: SharingKey }>('POST', '/share/key'),
+  redeemSharingKey: (key: string) => request<{ owner: Person }>('POST', '/share/key/redeem', { key }),
+  adminSharing: () => request<{ relations: SharingRelation[] }>('GET', '/admin/sharing'),
+  adminGrantShare: (input: { owner_id: string; grantee_id: string; folder_id?: string }) =>
+    request<void>('POST', '/admin/sharing', input),
+  adminRevokeShare: (kind: 'folder' | 'space', id: string) =>
+    request<void>('DELETE', `/admin/sharing/${kind}/${encodeURIComponent(id)}`),
+  adminRegenerateKey: (userId: string) =>
+    request<void>('POST', `/admin/users/${encodeURIComponent(userId)}/sharing-key/regenerate`),
   createFolder: (name: string, parentId: ParentId, ownerId?: string) =>
     request<{ folder: FolderItem }>('POST', '/folders', {
       name,

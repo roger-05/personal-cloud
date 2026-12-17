@@ -126,7 +126,7 @@ func (u *Uploads) scan(r pgx.Row) (UploadSession, error) {
 var errUploadNotFound = apperror.NotFound("upload_not_found", "Upload session not found")
 
 // load returns a session the actor may use.
-func (u *Uploads) load(ctx context.Context, actor Actor, id string, adminMayTouch bool) (UploadSession, error) {
+func (u *Uploads) load(ctx context.Context, actor Actor, id string) (UploadSession, error) {
 	if !ids.Valid(id) {
 		return UploadSession{}, errUploadNotFound
 	}
@@ -137,7 +137,7 @@ func (u *Uploads) load(ctx context.Context, actor Actor, id string, adminMayTouc
 	if err != nil {
 		return UploadSession{}, apperror.Internal(err)
 	}
-	if s.ActorID != actor.ID && !(adminMayTouch && actor.Admin) {
+	if s.ActorID != actor.ID {
 		return UploadSession{}, errUploadNotFound // do not reveal other users' sessions
 	}
 	return s, nil
@@ -227,7 +227,7 @@ func (u *Uploads) Create(ctx context.Context, req CreateRequest) (UploadSession,
 }
 
 func (u *Uploads) Get(ctx context.Context, actor Actor, id string) (UploadSession, error) {
-	return u.load(ctx, actor, id, true)
+	return u.load(ctx, actor, id)
 }
 
 func (u *Uploads) List(ctx context.Context, actor Actor) ([]UploadSession, error) {
@@ -262,7 +262,7 @@ func offsetConflict(current int64) *apperror.Error {
 }
 
 func (u *Uploads) Append(ctx context.Context, actor Actor, id string, offset int64, body io.Reader, chunkSHA256 string) (UploadSession, error) {
-	s, err := u.load(ctx, actor, id, false)
+	s, err := u.load(ctx, actor, id)
 	if err != nil {
 		return UploadSession{}, err
 	}
@@ -541,7 +541,7 @@ type CompleteResult struct {
 }
 
 func (u *Uploads) Complete(ctx context.Context, actor Actor, id, sha256Hex string, conflict ConflictPolicy) (CompleteResult, error) {
-	s, err := u.load(ctx, actor, id, false)
+	s, err := u.load(ctx, actor, id)
 	if err != nil {
 		return CompleteResult{}, err
 	}
@@ -589,7 +589,7 @@ func (u *Uploads) Complete(ctx context.Context, actor Actor, id, sha256Hex strin
 		return CompleteResult{}, apperror.Internal(err)
 	}
 	if !claimed {
-		cur, err := u.load(ctx, actor, id, false)
+		cur, err := u.load(ctx, actor, id)
 		if err != nil {
 			return CompleteResult{}, err
 		}
@@ -607,7 +607,7 @@ func (u *Uploads) Complete(ctx context.Context, actor Actor, id, sha256Hex strin
 	case r := <-done:
 		return u.result(ctx, actor, s.ID, r)
 	case <-time.After(20 * time.Second):
-		cur, err := u.load(ctx, actor, id, false)
+		cur, err := u.load(ctx, actor, id)
 		return CompleteResult{Session: cur}, err
 	case <-ctx.Done():
 		return CompleteResult{}, ctx.Err()
@@ -620,7 +620,7 @@ type finishResult struct {
 }
 
 func (u *Uploads) result(ctx context.Context, actor Actor, id string, r finishResult) (CompleteResult, error) {
-	cur, err := u.load(ctx, actor, id, false)
+	cur, err := u.load(ctx, actor, id)
 	if err != nil {
 		return CompleteResult{}, err
 	}
@@ -729,7 +729,7 @@ func (u *Uploads) findCreated(ctx context.Context, s UploadSession, sum []byte) 
 }
 
 func (u *Uploads) Abort(ctx context.Context, actor Actor, id string) error {
-	s, err := u.load(ctx, actor, id, true)
+	s, err := u.load(ctx, actor, id)
 	if err != nil {
 		return err
 	}

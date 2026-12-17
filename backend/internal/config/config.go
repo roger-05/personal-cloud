@@ -50,6 +50,8 @@ type Config struct {
 	Dedup bool
 
 	EncryptionKeyFile string
+	// SharingKeySecretFile holds the secret that protects stored sharing keys. Empty: one is created inside STORAGE_DIR on first start.
+	SharingKeySecretFile string
 
 	TrustedProxies []*net.IPNet
 
@@ -111,6 +113,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg.Dedup = l.boolean("DEDUP_ENABLED", true)
 	cfg.EncryptionKeyFile = l.str("ENCRYPTION_KEY_FILE", "")
+	cfg.SharingKeySecretFile = l.str("SHARING_KEY_SECRET_FILE", "")
 	cfg.TrustedProxies = l.cidrs("TRUSTED_PROXIES", "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7")
 	cfg.RateLimitPerMin = l.integer("RATE_LIMIT_PER_MIN", 1200)
 	cfg.AuthRateLimitPerMin = l.integer("AUTH_RATE_LIMIT_PER_MIN", 20)

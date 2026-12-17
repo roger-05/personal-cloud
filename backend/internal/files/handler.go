@@ -18,8 +18,9 @@ import (
 
 // Handler exposes the module over REST.
 type Handler struct {
-	svc *Service
-	log *slog.Logger
+	svc    *Service
+	log    *slog.Logger
+	grants Grants
 }
 
 func NewHandler(svc *Service, log *slog.Logger) *Handler { return &Handler{svc: svc, log: log} }
@@ -43,9 +44,9 @@ func (h *Handler) GetFolder(w http.ResponseWriter, r *http.Request) error {
 	)
 	if id == "root" {
 		id = ""
-		acc, err = h.forSpace(r, r.URL.Query().Get("owner_id"), false)
+		acc, err = h.forSpace(r, r.URL.Query().Get("owner_id"), modeRead)
 	} else {
-		acc, err = h.forFolder(r, id, false)
+		acc, err = h.forFolder(r, id, modeRead)
 	}
 	if err != nil {
 		return err
@@ -58,25 +59,9 @@ func (h *Handler) GetFolder(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	c.Owner.IsYou = acc.Owner == acc.Actor.ID
+	trimContents(&c, acc.Base)
 	c.Permissions = acc.Actor.Permissions(acc.Owner)
 	httpx.WriteJSON(w, http.StatusOK, c)
-	return nil
-}
-
-// Library lists everyone whose files can be browsed (id and display name only; email addresses are visible to administrators alone).
-func (h *Handler) Library(w http.ResponseWriter, r *http.Request) error {
-	a, err := actorOf(r)
-	if err != nil {
-		return err
-	}
-	owners, err := h.svc.Owners(r.Context())
-	if err != nil {
-		return err
-	}
-	for i := range owners {
-		owners[i].IsYou = owners[i].ID == a.ID
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"owners": owners})
 	return nil
 }
 
@@ -90,7 +75,7 @@ func (h *Handler) CreateFolder(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	acc, err := h.forParent(r, req.ParentID, req.OwnerID, true)
+	acc, err := h.forParent(r, req.ParentID, req.OwnerID, modeOwner)
 	if err != nil {
 		return err
 	}
@@ -108,7 +93,7 @@ type updateRequest struct {
 }
 
 func (h *Handler) UpdateFolder(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFolder(r, r.PathValue("id"), true)
+	acc, err := h.forFolder(r, r.PathValue("id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -128,7 +113,7 @@ func (h *Handler) UpdateFolder(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) DeleteFolder(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFolder(r, r.PathValue("id"), true)
+	acc, err := h.forFolder(r, r.PathValue("id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -156,7 +141,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) error {
 		parent = &v
 	}
 	// Authorise before accepting a single byte.
-	acc, err := h.forParent(r, parent, q.Get("owner_id"), true)
+	acc, err := h.forParent(r, parent, q.Get("owner_id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -205,7 +190,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) GetFile(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), false)
+	acc, err := h.forFile(r, r.PathValue("id"), modeRead)
 	if err != nil {
 		return err
 	}
@@ -219,7 +204,7 @@ func (h *Handler) GetFile(w http.ResponseWriter, r *http.Request) error {
 
 // Download streams the file.
 func (h *Handler) Download(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), false)
+	acc, err := h.forFile(r, r.PathValue("id"), modeRead)
 	if err != nil {
 		return err
 	}
@@ -248,7 +233,7 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) UpdateFile(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), true)
+	acc, err := h.forFile(r, r.PathValue("id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -269,7 +254,7 @@ func (h *Handler) UpdateFile(w http.ResponseWriter, r *http.Request) error {
 
 // Anyone may copy any file they can see; the copy always lands somewhere the caller may write: their own space (the default for someone...
 func (h *Handler) CopyFile(w http.ResponseWriter, r *http.Request) error {
-	src, err := h.forFile(r, r.PathValue("id"), false)
+	src, err := h.forFile(r, r.PathValue("id"), modeRead)
 	if err != nil {
 		return err
 	}
@@ -289,13 +274,13 @@ func (h *Handler) CopyFile(w http.ResponseWriter, r *http.Request) error {
 	dstOwner := src.Owner
 	switch {
 	case dest.Set && dest.ID != nil:
-		d, err := h.forFolder(r, *dest.ID, true)
+		d, err := h.forFolder(r, *dest.ID, modeOwner)
 		if err != nil {
 			return err
 		}
 		dstOwner = d.Owner
 	case dest.Set:
-		d, err := h.forSpace(r, "", true)
+		d, err := h.forSpace(r, "", modeOwner)
 		if err != nil {
 			return err
 		}
@@ -314,7 +299,7 @@ func (h *Handler) CopyFile(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) DeleteFile(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), true)
+	acc, err := h.forFile(r, r.PathValue("id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -380,7 +365,7 @@ type versionEnvelope struct {
 }
 
 func (h *Handler) ListVersions(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), false)
+	acc, err := h.forFile(r, r.PathValue("id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -393,7 +378,7 @@ func (h *Handler) ListVersions(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) UploadVersion(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), true)
+	acc, err := h.forFile(r, r.PathValue("id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -420,7 +405,7 @@ func (h *Handler) UploadVersion(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) DownloadVersion(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), false)
+	acc, err := h.forFile(r, r.PathValue("id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -446,7 +431,7 @@ func (h *Handler) DownloadVersion(w http.ResponseWriter, r *http.Request) error 
 }
 
 func (h *Handler) RestoreVersion(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), true)
+	acc, err := h.forFile(r, r.PathValue("id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -464,7 +449,7 @@ func (h *Handler) RestoreVersion(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) DeleteVersion(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), true)
+	acc, err := h.forFile(r, r.PathValue("id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -480,7 +465,7 @@ func (h *Handler) DeleteVersion(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), false)
+	acc, err := h.forFile(r, r.PathValue("id"), modeRead)
 	if err != nil {
 		return err
 	}
@@ -522,7 +507,7 @@ func ServeInline(w http.ResponseWriter, r *http.Request, svc *Service, f File) e
 }
 
 func (h *Handler) Inline(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forFile(r, r.PathValue("id"), false)
+	acc, err := h.forFile(r, r.PathValue("id"), modeRead)
 	if err != nil {
 		return err
 	}
@@ -566,9 +551,9 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) error {
 	var acc Access
 	var err error
 	if fid := q.Get("folder_id"); ids.Valid(fid) && q.Get("owner_id") == "" {
-		acc, err = h.forFolder(r, fid, false)
+		acc, err = h.forFolder(r, fid, modeRead)
 	} else {
-		acc, err = h.forSpace(r, q.Get("owner_id"), false)
+		acc, err = h.forSpace(r, q.Get("owner_id"), modeRead)
 	}
 	if err != nil {
 		return err
@@ -607,12 +592,15 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := h.svc.TrimSearch(acc.Ctx, acc.Owner, acc.Base, &res); err != nil {
+		return err
+	}
 	httpx.WriteJSON(w, http.StatusOK, res)
 	return nil
 }
 
 func (h *Handler) Recent(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), false)
+	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), modeRead)
 	if err != nil {
 		return err
 	}
@@ -629,7 +617,7 @@ func (h *Handler) Recent(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) ListTrash(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), true)
+	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -642,7 +630,7 @@ func (h *Handler) ListTrash(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) RestoreTrash(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), true)
+	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -655,7 +643,7 @@ func (h *Handler) RestoreTrash(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) PurgeTrash(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), true)
+	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -667,7 +655,7 @@ func (h *Handler) PurgeTrash(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) EmptyTrash(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), true)
+	acc, err := h.forSpace(r, r.URL.Query().Get("owner_id"), modeOwner)
 	if err != nil {
 		return err
 	}
@@ -724,7 +712,7 @@ func (h *UploadHandler) Create(w http.ResponseWriter, r *http.Request) error {
 		if !ids.Valid(*req.FileID) {
 			return apperror.Validation(map[string]string{"file_id": "must be a file id"})
 		}
-		if acc, err = h.forFile(r, *req.FileID, true); err != nil {
+		if acc, err = h.forFile(r, *req.FileID, modeOwner); err != nil {
 			return err
 		}
 	} else {
@@ -732,7 +720,7 @@ func (h *UploadHandler) Create(w http.ResponseWriter, r *http.Request) error {
 		if parent != nil && (*parent == "" || *parent == "root") {
 			parent = nil
 		}
-		if acc, err = h.forParent(r, parent, req.OwnerID, true); err != nil {
+		if acc, err = h.forParent(r, parent, req.OwnerID, modeOwner); err != nil {
 			return err
 		}
 		req.ParentID = parent

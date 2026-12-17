@@ -15,6 +15,10 @@ const TEXT: Record<string, (e: AuditEntry) => string> = {
   'admin.sessions_revoked': (e) => `${e.actor_label} signed ${String(e.detail.email ?? 'a user')} out of ${String(e.detail.sessions ?? 'all')} browser(s)`,
   'admin.device_revoked': (e) => `${e.actor_label} revoked a desktop device`,
   'admin.quota_changed': (e) => `${e.actor_label} set the storage limit of ${String(e.detail.email ?? 'a user')} to ${String(e.detail.quota_bytes)}`,
+  'admin.share_granted': (e) => `${e.actor_label} opened ${e.detail.scope === 'folder' ? 'a folder' : 'all folders'} of one user to another`,
+  'admin.share_revoked': (e) => `${e.actor_label} revoked ${e.detail.via === 'key' ? 'access gained through a sharing key' : 'a sharing grant'} between two users`,
+  'admin.key_regenerated': (e) => `${e.actor_label} regenerated a user’s sharing key, ending the old one`,
+  'share.key_generated': (e) => `${e.actor_label || 'A user'} generated a new sharing key`,
   'system.backup': () => 'A backup was made',
   'system.restore': () => 'A backup was restored',
 };

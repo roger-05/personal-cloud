@@ -28,7 +28,7 @@ Daily use: `./pc start | stop | status | logs | backup | update`
 
 ## Good to know
 
-- Everyone with an account can view and download all files on the server. Only the owner or an administrator can change or delete them. Give accounts only to people you trust.
+- Files are private to their owner, administrators included. Owners can share folders with chosen users or give out a sharing key (read-only access to all their folders). Give accounts only to people you trust.
 - Encryption protects files on the disk, not from the server's administrator. There is no end-to-end encryption.
 - Back up regularly. See [Backup and recovery](docs/backup.md).
 

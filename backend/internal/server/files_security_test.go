@@ -487,23 +487,21 @@ func TestUsersCannotModifyEachOthersData(t *testing.T) {
 
 	forbidden := func(label string, st int, body []byte) {
 		t.Helper()
-		if st != 403 || errCode(body) != "forbidden" {
-			t.Errorf("%s: status %d %s, want 403 forbidden", label, st, body)
+		if st != 404 || errCode(body) != "not_found" {
+			t.Errorf("%s: status %d %s, want 404 not_found", label, st, body)
 		}
 	}
 
+	// Nothing of alice's is visible to bob, and nothing can be changed, in any way.
 	st, body := bob.doJSON("GET", "/files/"+aFile.ID, nil)
-	if st != 200 {
-		t.Errorf("read metadata: %d %s", st, body)
-	}
-	if dst, dbody, _ := bob.download(aFile.ID); dst != 200 || !bytes.Equal(dbody, secret) {
+	forbidden("read metadata", st, body)
+	if dst, dbody, _ := bob.download(aFile.ID); dst != 404 || bytes.Contains(dbody, secret) {
 		t.Errorf("download: %d %q", dst, dbody)
 	}
-	if lst, _ := bob.list(aDir.ID); lst != 200 {
+	if lst, _ := bob.list(aDir.ID); lst != 404 {
 		t.Errorf("list alice's folder: %d", lst)
 	}
 
-	// Modifying is not, in any way.
 	st, body = bob.doJSON("PATCH", "/files/"+aFile.ID, map[string]any{"name": "pwned.txt"})
 	forbidden("rename file", st, body)
 	st, body = bob.doJSON("PATCH", "/files/"+aFile.ID, map[string]any{"parent_id": bDir.ID})
@@ -545,7 +543,7 @@ func TestUsersCannotModifyEachOthersData(t *testing.T) {
 	if u := bob.usage(); u.Files != 1 || u.Folders != 1 || u.Used != 3 {
 		t.Fatalf("bob usage: %+v", u)
 	}
-	// Your own top level shows only your own items; other people's spaces are reached through their owner id (see phase41_access_test.go).
+	// Your own top level shows only your own items; other people's spaces are reached through their owner id (see privacy_test.go).
 	_, bl := bob.list("")
 	for _, fo := range bl.Folders {
 		if fo.ID == aDir.ID {

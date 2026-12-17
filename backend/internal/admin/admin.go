@@ -132,6 +132,9 @@ func (h *Handler) GetUser(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return apperror.Internal(err)
 	}
+	if caller, ok := auth.UserFromContext(r.Context()); ok {
+		redactPrivate(recent, caller.ID)
+	}
 
 	// Opening a user's detail exposes session addresses and devices, so it is an administrative action in its own right.
 	if caller, ok := auth.UserFromContext(r.Context()); ok && caller.ID != id {
@@ -184,6 +187,9 @@ func (h *Handler) Activity(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	entries, next, err := h.activity.ListAll(r.Context(), f)
+	if caller, ok := auth.UserFromContext(r.Context()); ok && err == nil {
+		redactPrivate(entries, caller.ID)
+	}
 	if err != nil {
 		return apperror.Internal(err)
 	}
@@ -617,3 +623,18 @@ func (h *Handler) VerifyStorage(w http.ResponseWriter, r *http.Request) error {
 }
 
 var _ = activity.AdminUserViewed
+
+// redactPrivate removes what would reveal the contents of somebody else's storage from the administrator's activity feed: the names of their files,
+// folders and links. The feed still shows that something happened, to whom, when and by whom. Administrators see their own entries in full.
+func redactPrivate(entries []activity.AdminEntry, caller string) {
+	for i := range entries {
+		e := &entries[i]
+		if e.OwnerID == caller {
+			continue
+		}
+		if strings.HasPrefix(e.Event, "file.") || strings.HasPrefix(e.Event, "folder.") || strings.HasPrefix(e.Event, "share.") {
+			e.ItemName = ""
+			e.Detail = json.RawMessage("{}")
+		}
+	}
+}

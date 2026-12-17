@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { describeActivity, describeActor, activityIcon } from './activity.ts';
 import { connectionLabel, connectionDetail, usagePercent } from './presence.ts';
 import { formatRelative, formatBytes } from './format.ts';
+import { describeAccess, candidates, maskKey } from './sharing.ts';
 import { iconFor, categoryIcon, CATEGORY_LABELS } from './fileKinds.ts';
 
 const entry = (event, item_name, detail = {}) => ({
@@ -183,6 +184,7 @@ test('describeAudit covers every event the server records', () => {
   // Kept in step with backend/internal/audit: an unknown event would show as raw text.
   const events = ['auth.login', 'auth.logout', 'auth.register', 'security.rate_limited', 'security.origin_blocked',
     'admin.user_disabled', 'admin.user_enabled', 'admin.sessions_revoked', 'admin.device_revoked', 'admin.quota_changed',
+    'admin.share_granted', 'admin.share_revoked', 'admin.key_regenerated', 'share.key_generated',
     'system.backup', 'system.restore'];
   for (const ev of events) assert.notEqual(describeAudit(aud(ev)), ev, `${ev} has no description`);
   assert.equal(describeAudit(aud('something.new')), 'something.new');
@@ -197,4 +199,27 @@ test('describeAudit says why a sign-in failed and never invents success', () => 
 
 test('audit filters line up with the server prefixes', () => {
   assert.deepEqual(AUDIT_FILTERS.map((f) => f.value), ['', 'auth.', 'security.', 'admin.']);
+});
+
+test('describeAccess says how somebody\'s files were opened to me', () => {
+  const w = (over) => ({ owner: { id: 'o', display_name: 'Ola' }, all: false, via: [], folders: [], ...over });
+  assert.equal(describeAccess(w({ folders: [{ id: 'f', name: 'A' }] })), '1 folder');
+  assert.equal(describeAccess(w({ folders: [{ id: 'f', name: 'A' }, { id: 'g', name: 'B' }] })), '2 folders');
+  assert.equal(describeAccess(w({ all: true, via: ['share'] })), 'All folders');
+  assert.match(describeAccess(w({ all: true, via: ['key'] })), /sharing key/);
+  assert.match(describeAccess(w({ all: true, via: ['key', 'share'] })), /shared with you, and via/);
+});
+
+test('candidates leaves out people who already have access', () => {
+  const dir = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  assert.deepEqual(candidates(dir, [{ id: 'b' }]), [{ id: 'a' }, { id: 'c' }]);
+  assert.deepEqual(candidates(dir, []), dir);
+});
+
+test('maskKey never shows more than the prefix', () => {
+  const key = 'pck_' + 'A'.repeat(43);
+  const m = maskKey(key);
+  assert.ok(m.startsWith('pck_'));
+  assert.ok(!m.includes('AAAA'));
+  assert.equal(maskKey('abc'), '•••');
 });

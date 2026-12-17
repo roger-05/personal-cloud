@@ -217,6 +217,7 @@ export function FolderPicker({
   excludeFolderId,
   currentParentId,
   disallowSameParent,
+  requireFolder = false,
   onPick,
   onClose,
 }: {
@@ -225,6 +226,8 @@ export function FolderPicker({
   excludeFolderId?: string;
   currentParentId: ParentId;
   disallowSameParent: boolean;
+  /** The top level is not a valid choice: open a folder first. */
+  requireFolder?: boolean;
   onPick: (destination: ParentId) => Promise<void>;
   onClose: () => void;
 }) {
@@ -252,7 +255,8 @@ export function FolderPicker({
     };
   }, [at, excludeFolderId]);
 
-  const sameParent = disallowSameParent && at === currentParentId;
+  const needsFolder = requireFolder && at === null;
+  const sameParent = (disallowSameParent && at === currentParentId) || needsFolder;
 
   async function pick() {
     setBusy(true);
@@ -293,7 +297,11 @@ export function FolderPicker({
             </button>
           ))}
         </div>
-        {sameParent && <p className="muted picker-note">This is where it already is. Choose another folder.</p>}
+        {needsFolder ? (
+          <p className="muted picker-note">Open the folder you want to choose.</p>
+        ) : (
+          sameParent && <p className="muted picker-note">This is where it already is. Choose another folder.</p>
+        )}
         {error && (
           <p className="field-error" role="alert">
             {error}

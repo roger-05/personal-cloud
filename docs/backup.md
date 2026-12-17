@@ -7,6 +7,7 @@
 | Database (accounts, names, folders, versions, shares) | yes | |
 | File contents | yes | |
 | Settings (`.env`) and encryption key | only in an encrypted backup | |
+| Sharing-key secret (`sharing-secret.key` in the data folder) | no | Without it, users cannot re-read their sharing key after a restore and should generate a new one. Copy it yourself if you prefer. |
 
 You need the database and the files together; either alone cannot be restored.
 

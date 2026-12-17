@@ -27,6 +27,10 @@ const (
 	AdminSessionsRevoke = "admin.sessions_revoked"
 	AdminDeviceRevoke   = "admin.device_revoked"
 	AdminQuotaChanged   = "admin.quota_changed"
+	AdminShareGranted   = "admin.share_granted"
+	AdminShareRevoked   = "admin.share_revoked"
+	AdminKeyRegenerated = "admin.key_regenerated"
+	ShareKeyGenerated   = "share.key_generated"
 	SystemBackup        = "system.backup"
 	SystemRestore       = "system.restore"
 )

@@ -36,6 +36,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/config"
 	"github.com/roger-05/personal-cloud/backend/internal/database"
 	"github.com/roger-05/personal-cloud/backend/internal/files"
+	"github.com/roger-05/personal-cloud/backend/internal/grants"
 	"github.com/roger-05/personal-cloud/backend/internal/objstore"
 	"github.com/roger-05/personal-cloud/backend/internal/presence"
 	"github.com/roger-05/personal-cloud/backend/internal/sharing"
@@ -170,7 +171,12 @@ func newEnvWith(t *testing.T, quota int64, o envOptions) *testEnv {
 		ext.Features = adminapi.Features{Deduplication: bs.Deduplicating(), EncryptionAtRest: bs.Encrypting()}
 	}
 	adminH := adminapi.NewHandler(authSvc, pool, presenceSvc, activityStore, quota, ext, log)
+	sealer, err := grants.NewSealer([]byte("test-secret-0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := New(Deps{
+		Grants:  grants.NewStore(pool, sealer),
 		Audit:   auditStore,
 		Uploads: uploads,
 		Config:  cfgv,

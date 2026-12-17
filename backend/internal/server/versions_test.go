@@ -82,7 +82,7 @@ func TestVersionHistoryAndRestore(t *testing.T) {
 }
 
 // Version history follows the shared-access policy: everyone may read versions of anyone's file; creating, restoring or deleting...
-func TestVersionAccessFollowsSharedPolicy(t *testing.T) {
+func TestVersionsOfAPrivateFileAreInvisibleToEveryoneElse(t *testing.T) {
 	env := newEnv(t, 1<<30)
 	alice := env.newClient("alice@example.com")
 	bob := env.newClient("bob@example.com")
@@ -94,12 +94,12 @@ func TestVersionAccessFollowsSharedPolicy(t *testing.T) {
 		m, p string
 		want int
 	}{
-		{"GET", "/files/" + f.ID + "/versions", 200},
-		{"GET", "/files/" + f.ID + "/versions/1/content", 200},
-		{"POST", "/files/" + f.ID + "/versions/1/restore", 403},
-		{"DELETE", "/files/" + f.ID + "/versions/1", 403},
-		{"GET", "/files/" + f.ID + "/preview", 200},
-		{"GET", "/files/" + f.ID + "/inline", 415}, // readable, but plain text is not inline-displayable
+		{"GET", "/files/" + f.ID + "/versions", 404},
+		{"GET", "/files/" + f.ID + "/versions/1/content", 404},
+		{"POST", "/files/" + f.ID + "/versions/1/restore", 404},
+		{"DELETE", "/files/" + f.ID + "/versions/1", 404},
+		{"GET", "/files/" + f.ID + "/preview", 404},
+		{"GET", "/files/" + f.ID + "/inline", 404},
 	}
 	for _, c := range probes {
 		if st, b := bob.doJSON(c.m, c.p, nil); st != c.want {
@@ -109,7 +109,7 @@ func TestVersionAccessFollowsSharedPolicy(t *testing.T) {
 			t.Errorf("anonymous %s %s: %d %s", c.m, c.p, st, b)
 		}
 	}
-	if st, _, _ := bob.addVersion(f.ID, []byte("hijack")); st != 403 {
+	if st, _, _ := bob.addVersion(f.ID, []byte("hijack")); st != 404 {
 		t.Errorf("bob uploaded a version to alice's file: %d", st)
 	}
 	// A version number from alice's file does not resolve on bob's.
