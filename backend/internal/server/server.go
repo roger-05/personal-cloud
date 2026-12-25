@@ -17,6 +17,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/grants"
 	"github.com/roger-05/personal-cloud/backend/internal/health"
 	"github.com/roger-05/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/links"
 	"github.com/roger-05/personal-cloud/backend/internal/sharing"
 	"github.com/roger-05/personal-cloud/backend/internal/syncapi"
 )
@@ -26,6 +27,7 @@ type Deps struct {
 	Log      *slog.Logger
 	Auth     *auth.Service
 	Files    *files.Service
+	Links    *links.Handler
 	Sharing  *sharing.Service
 	Grants   *grants.Store
 	Activity *activity.Store
@@ -100,6 +102,17 @@ func New(d Deps) http.Handler {
 	mux.Handle("PATCH /api/v1/files/{id}", usr(filesH.UpdateFile))
 	mux.Handle("POST /api/v1/files/{id}/copy", usr(filesH.CopyFile))
 	mux.Handle("DELETE /api/v1/files/{id}", usr(filesH.DeleteFile))
+	if d.Links != nil {
+		mux.Handle("GET /api/v1/links", usr(d.Links.List))
+		mux.Handle("POST /api/v1/links", usr(d.Links.Create))
+		mux.Handle("GET /api/v1/links/browse", usr(d.Links.Browse))
+		mux.Handle("GET /api/v1/links/{id}", usr(d.Links.Describe))
+		mux.Handle("GET /api/v1/links/{id}/shares", usr(d.Links.Shares))
+		mux.Handle("PUT /api/v1/links/{id}/shares", usr(d.Links.UpdateShares))
+		mux.Handle("GET /api/v1/links/{id}/content", usr(d.Links.Content))
+		mux.Handle("GET /api/v1/links/{id}/preview", usr(d.Links.Preview))
+		mux.Handle("DELETE /api/v1/links/{id}", usr(d.Links.Delete))
+	}
 	mux.Handle("GET /api/v1/storage/usage", usr(filesH.Usage))
 
 	mux.Handle("GET /api/v1/files/{id}/preview", usr(filesH.Preview))

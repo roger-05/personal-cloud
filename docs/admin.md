@@ -2,6 +2,14 @@
 
 The first account is the administrator. Open **Admin** in the web app.
 
+## Linked folders
+
+Administrators can link files and folders that stay on the server, read-only and unencrypted. A link is private to the administrator who created it until they explicitly grant access to selected users from **Local → Access**. Recipients can view and download its contents, but cannot change the source files.
+
+Set `LINK_PATH` in `.env` to the existing server folder the picker may browse; this does not move files. The account in `PC_UID` needs read access. Run `docker compose up -d backend`, then open **Local → Add folder or files**. Linked items appear under **Local** in the sidebar.
+
+Hidden files, symlinks and this install folder are skipped. Linked files are served through the same preview player as Cloud. `./pc backup` does **not** include linked files.
+
 ## Users
 
 - **Add user**: name, email, password. Works even when public sign-up is closed.

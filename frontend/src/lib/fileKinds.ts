@@ -1,6 +1,9 @@
 import type { IconName } from '@/components/Icon';
 
 const EXT: Record<string, IconName> = {
+  jpg: 'image', jpeg: 'image', jpe: 'image', png: 'image', gif: 'image', webp: 'image', bmp: 'image', tif: 'image', tiff: 'image', avif: 'image', heic: 'image', svg: 'image', ico: 'image',
+  mp4: 'film', m4v: 'film', mpeg: 'film', mpg: 'film', mov: 'film', webm: 'film', avi: 'film', mkv: 'film', '3gp': 'film',
+  mp3: 'music', wav: 'music', wave: 'music', ogg: 'music', oga: 'music', opus: 'music', m4a: 'music', aac: 'music', flac: 'music', wma: 'music', mid: 'music', midi: 'music',
   pdf: 'pdf',
   doc: 'doc', docx: 'doc', odt: 'doc', rtf: 'doc', txt: 'doc', md: 'doc',
   xls: 'sheet', xlsx: 'sheet', ods: 'sheet', csv: 'sheet', tsv: 'sheet',

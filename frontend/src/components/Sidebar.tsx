@@ -15,7 +15,8 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { href: '/', label: 'Dashboard', icon: 'grid' },
-  { href: '/files', label: 'Files', icon: 'folder' },
+  { href: '/files', label: 'Cloud', icon: 'folder' },
+  { href: '/linked', label: 'Local', icon: 'folder' },
   { href: '/recent', label: 'Recent', icon: 'clock' },
   { href: '/search', label: 'Search', icon: 'search' },
   { href: '/share', label: 'Share', icon: 'users' },
@@ -29,8 +30,9 @@ const NAV: NavItem[] = [
 export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () => void }) {
   const pathname = usePathname();
   const { state, logout } = useAuth();
-  if (state.status !== 'authenticated') return null;
-  const { user } = state;
+  const user = state.status === 'authenticated' ? state.user : null;
+
+  if (!user) return null;
 
   return (
     <aside className={`sidebar${open ? ' open' : ''}`} aria-label="Primary">

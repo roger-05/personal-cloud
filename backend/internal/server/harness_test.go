@@ -37,6 +37,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/database"
 	"github.com/roger-05/personal-cloud/backend/internal/files"
 	"github.com/roger-05/personal-cloud/backend/internal/grants"
+	"github.com/roger-05/personal-cloud/backend/internal/links"
 	"github.com/roger-05/personal-cloud/backend/internal/objstore"
 	"github.com/roger-05/personal-cloud/backend/internal/presence"
 	"github.com/roger-05/personal-cloud/backend/internal/sharing"
@@ -55,6 +56,7 @@ type testEnv struct {
 	uploads *files.Uploads
 	audit   *audit.Store
 	storage string
+	linkDir string
 	quota   int64
 	mode    string
 }
@@ -109,6 +111,10 @@ func newEnvWith(t *testing.T, quota int64, o envOptions) *testEnv {
 	storage := filepath.Join(t.TempDir(), "storage")
 	blobs, err := blobstore.Open(storage)
 	if err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(t.TempDir(), "local")
+	if err := os.MkdirAll(linkDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	store := files.NewPostgresStore(pool, quota, files.WithVersionLimit(o.versionLimit))
@@ -179,13 +185,14 @@ func newEnvWith(t *testing.T, quota int64, o envOptions) *testEnv {
 		Grants:  grants.NewStore(pool, sealer),
 		Audit:   auditStore,
 		Uploads: uploads,
+		Links:   links.NewHandler(pool, linkDir),
 		Config:  cfgv,
 		Log:     log, Auth: authSvc, Files: filesSvc, Sharing: sharingSvc, Activity: activityStore, Admin: adminH,
 		Pinger: pool, Version: "test", SyncStore: syncStore, SyncHub: syncHub, SyncPingEvery: o.syncPing,
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &testEnv{t: t, pool: pool, srv: srv, files: filesSvc, store: store, blobs: blobs, storage: storage, quota: quota, mode: mode, uploads: uploads, audit: auditStore}
+	return &testEnv{t: t, pool: pool, srv: srv, files: filesSvc, store: store, blobs: blobs, storage: storage, linkDir: linkDir, quota: quota, mode: mode, uploads: uploads, audit: auditStore}
 }
 
 type client struct {

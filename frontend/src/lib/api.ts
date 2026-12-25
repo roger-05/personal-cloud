@@ -38,6 +38,29 @@ export interface FileItem {
   updated_at: string;
 }
 
+export interface LocalLink {
+  id: string;
+  path: string;
+  can_manage: boolean;
+  name: string;
+  dir: boolean;
+  size_bytes: number;
+  available: boolean;
+}
+
+export type LocalLinkDetails = LocalLink;
+
+export interface LocalEntry {
+  name: string;
+  dir: boolean;
+  size_bytes: number;
+}
+
+export interface LocalSharee {
+  id: string;
+  display_name: string;
+}
+
 export interface Crumb {
   id: string;
   name: string;
@@ -439,6 +462,12 @@ export type ParentId = string | null;
 
 export const downloadUrl = (fileId: string) => `/api/v1/files/${encodeURIComponent(fileId)}/content`;
 export const inlineUrl = (fileId: string) => `/api/v1/files/${encodeURIComponent(fileId)}/inline`;
+export const localContentUrl = (id: string, path: string, download = false) => {
+  const qs = new URLSearchParams({ path });
+  if (download) qs.set('download', '1');
+  return `/api/v1/links/${encodeURIComponent(id)}/content?${qs.toString()}`;
+};
+export const localLinksChangedEvent = 'pc:local-links-changed';
 export const versionDownloadUrl = (fileId: string, version: number) =>
   `/api/v1/files/${encodeURIComponent(fileId)}/versions/${version}/content`;
 export const publicBase = (token: string) => `/api/v1/public/shares/${encodeURIComponent(token)}`;
@@ -519,6 +548,21 @@ export const api = {
     return request<SearchResult>('GET', `/search?${qs.toString()}`);
   },
   recent: (limit = 50) => request<{ items: SearchItem[] }>('GET', `/recent?limit=${limit}`),
+
+  localLinks: () => request<{ links: LocalLink[] }>('GET', '/links'),
+  localLink: (id: string) => request<{ link: LocalLinkDetails }>('GET', `/links/${encodeURIComponent(id)}`),
+  browseLocal: (path: string) =>
+    request<{ entries: LocalEntry[] }>('GET', `/links/browse?path=${encodeURIComponent(path)}`),
+  localContents: (id: string, path: string) =>
+    request<{ entries: LocalEntry[] }>('GET', `/links/${encodeURIComponent(id)}/content?path=${encodeURIComponent(path)}`),
+  localPreview: (id: string, path: string) =>
+    request<{ preview: Preview }>('GET', `/links/${encodeURIComponent(id)}/preview?path=${encodeURIComponent(path)}`),
+  createLocalLink: (path: string) => request<Pick<LocalLink, 'id' | 'path'>>('POST', '/links', { path }),
+  deleteLocalLink: (id: string) => request<void>('DELETE', `/links/${encodeURIComponent(id)}`),
+  localLinkShares: (id: string) =>
+    request<{ users: LocalSharee[] }>('GET', `/links/${encodeURIComponent(id)}/shares`),
+  updateLocalLinkShares: (id: string, userIds: string[]) =>
+    request<void>('PUT', `/links/${encodeURIComponent(id)}/shares`, { user_ids: userIds }),
 
   trash: () => request<{ entries: TrashEntry[] }>('GET', '/trash'),
   restoreTrash: (kind: 'file' | 'folder', id: string) =>

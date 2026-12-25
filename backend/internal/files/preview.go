@@ -116,13 +116,37 @@ func previewKind(mime, name string) string {
 	return "none"
 }
 
-func sniffHead(h blobstore.Blob) ([]byte, error) {
+func sniffHead(h io.ReaderAt) ([]byte, error) {
 	buf := make([]byte, SniffLen)
 	n, err := h.ReadAt(buf, 0)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 	return buf[:n], nil
+}
+
+// InlineMIME validates that a local file's bytes match the type that may be served inline.
+func InlineMIME(name, mimeType string, r io.ReaderAt) (string, bool, error) {
+	kind := previewKind(mimeType, name)
+	media := kind == "audio" || kind == "video"
+	if kind != "image" && kind != "pdf" && !media {
+		return "", false, nil
+	}
+	head, err := sniffHead(r)
+	if err != nil {
+		return "", false, err
+	}
+	if media {
+		served := mediaOf(mimeType, name).mime
+		if !hasMediaSignature(served, head) {
+			return "", false, nil
+		}
+		return served, true, nil
+	}
+	if bareType(http.DetectContentType(head)) != mimeType {
+		return "", false, nil
+	}
+	return mimeType, true, nil
 }
 
 // OpenInline opens f for inline display.
@@ -136,46 +160,41 @@ func (s *Service) OpenInline(f File) (blobstore.Blob, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	head, err := sniffHead(h)
+	served, valid, err := InlineMIME(f.Name, f.MimeType, h)
 	if err != nil {
 		h.Close()
 		return nil, "", apperror.Internal(err)
 	}
-	if media {
-		served := mediaOf(f.MimeType, f.Name).mime
-		if !hasMediaSignature(served, head) {
-			h.Close()
-			s.log.Warn("file content does not match its media type; refusing inline playback", "file_id", f.ID)
-			return nil, "", apperror.New(http.StatusUnsupportedMediaType, "not_previewable", "This file type cannot be previewed inline")
-		}
-		return h, served, nil
-	}
-	sniffed := bareType(http.DetectContentType(head))
-	if sniffed != f.MimeType {
+	if !valid {
 		h.Close()
 		s.log.Warn("stored media type does not match content; refusing inline display", "file_id", f.ID)
 		return nil, "", apperror.New(http.StatusUnsupportedMediaType, "not_previewable", "This file type cannot be previewed inline")
 	}
-	return h, f.MimeType, nil
+	return h, served, nil
 }
 
 func (s *Service) PreviewOf(f File) (Preview, error) {
-	p := Preview{Kind: previewKind(f.MimeType, f.Name), MimeType: f.MimeType}
-	none := func(reason string) (Preview, error) {
-		return Preview{Kind: "none", Reason: reason, MimeType: f.MimeType}, nil
-	}
-	switch p.Kind {
-	case "none":
-		return none("unsupported_type")
-	}
 	h, err := s.OpenBlob(f)
 	if err != nil {
 		return Preview{}, err
 	}
 	defer h.Close()
+	return PreviewFromReaderAt(f.Name, f.MimeType, h, f.Size)
+}
+
+// PreviewFromReaderAt applies the Cloud preview rules to a file outside the object store.
+func PreviewFromReaderAt(name, mimeType string, h io.ReaderAt, size int64) (Preview, error) {
+	p := Preview{Kind: previewKind(mimeType, name), MimeType: mimeType}
+	none := func(reason string) (Preview, error) {
+		return Preview{Kind: "none", Reason: reason, MimeType: mimeType}, nil
+	}
+	switch p.Kind {
+	case "none":
+		return none("unsupported_type")
+	}
 
 	if p.Kind == "audio" || p.Kind == "video" {
-		m := mediaOf(f.MimeType, f.Name)
+		m := mediaOf(mimeType, name)
 		head, err := sniffHead(h)
 		if err != nil || !hasMediaSignature(m.mime, head) {
 			return none("unsupported_type")
@@ -187,7 +206,7 @@ func (s *Service) PreviewOf(f File) (Preview, error) {
 	if p.Kind == "image" || p.Kind == "pdf" {
 		// Only advertise what OpenInline will actually serve.
 		head, err := sniffHead(h)
-		if err != nil || bareType(http.DetectContentType(head)) != f.MimeType {
+		if err != nil || bareType(http.DetectContentType(head)) != mimeType {
 			return none("unsupported_type")
 		}
 		p.Supported = true
@@ -195,7 +214,7 @@ func (s *Service) PreviewOf(f File) (Preview, error) {
 	}
 
 	if p.Kind == "text" {
-		buf, truncated, err := readCapped(h, MaxTextPreview)
+		buf, truncated, err := readCapped(io.NewSectionReader(h, 0, size), MaxTextPreview)
 		if err != nil {
 			return none("unreadable")
 		}
@@ -207,15 +226,16 @@ func (s *Service) PreviewOf(f File) (Preview, error) {
 		return p, nil
 	}
 
-	if f.Size > maxOfficeFile {
+	if size > maxOfficeFile {
 		return none("too_large")
 	}
 	var txt string
 	var truncated bool
-	if extOf(f.Name) == "docx" {
-		txt, truncated, err = extractDocText(h, f.Size, "word/document.xml", wordNS)
+	var err error
+	if extOf(name) == "docx" {
+		txt, truncated, err = extractDocText(h, size, "word/document.xml", wordNS)
 	} else {
-		txt, truncated, err = extractDocText(h, f.Size, "content.xml", odfNS)
+		txt, truncated, err = extractDocText(h, size, "content.xml", odfNS)
 	}
 	if err != nil {
 		return none("unreadable")

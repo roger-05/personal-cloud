@@ -28,6 +28,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/database"
 	"github.com/roger-05/personal-cloud/backend/internal/files"
 	"github.com/roger-05/personal-cloud/backend/internal/grants"
+	"github.com/roger-05/personal-cloud/backend/internal/links"
 	"github.com/roger-05/personal-cloud/backend/internal/logging"
 	"github.com/roger-05/personal-cloud/backend/internal/objstore"
 	"github.com/roger-05/personal-cloud/backend/internal/presence"
@@ -190,6 +191,7 @@ func run() error {
 			Log:      log,
 			Auth:     authSvc,
 			Files:    filesSvc,
+			Links:    links.NewHandler(pool, os.Getenv("LINK_DIR")),
 			Sharing:  sharingSvc,
 			Grants:   grantStore,
 			Activity: activityStore,

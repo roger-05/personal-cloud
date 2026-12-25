@@ -60,6 +60,9 @@ test('iconFor looks at extension as well as media type', () => {
   assert.equal(iconFor('application/zip', 'report.docx'), 'doc'); // a .docx sniffs as a zip
   assert.equal(iconFor('application/octet-stream', 'sheet.XLSX'), 'sheet');
   assert.equal(iconFor('application/pdf', 'a.pdf'), 'pdf');
+  assert.equal(iconFor('', 'photo.PNG'), 'image');
+  assert.equal(iconFor('', 'movie.mp4'), 'film');
+  assert.equal(iconFor('', 'song.MP3'), 'music');
   assert.equal(iconFor('image/png', 'x.bin'), 'image');
   assert.equal(iconFor('application/zip', 'backup.zip'), 'archive');
   assert.equal(iconFor('application/octet-stream', 'noext'), 'file');

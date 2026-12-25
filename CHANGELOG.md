@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- Local File access
+
+
 ## 1.2.1
 
 - Forgot password: users send a request, an administrator generates a single-use temporary password (15 minutes), and the user sets a new one.
