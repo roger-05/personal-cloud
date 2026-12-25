@@ -13,7 +13,7 @@ type Dlg =
   | { kind: 'all'; already: Sharee[] }
   | { kind: 'revoke'; label: string; message: string; run: () => Promise<void> };
 
-function PersonRow({ p, onRemove, what }: { p: Sharee; onRemove: () => void; what: string }) {
+export function PersonRow({ p, onRemove, what }: { p: Pick<Sharee, 'id' | 'display_name' | 'created_at'>; onRemove: () => void; what: string }) {
   return (
     <li className="share-row">
       <span>

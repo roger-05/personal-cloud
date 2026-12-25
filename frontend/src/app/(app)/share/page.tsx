@@ -44,7 +44,7 @@ export default function SharePage() {
         ))}
       </div>
       {source === 'local' ? (
-        <LocalSharedTab />
+        <LocalSharedTab isAdmin={isAdmin} />
       ) : (
         <>
           <div className="tabs" role="tablist" aria-label="Cloud sharing">

@@ -59,6 +59,7 @@ export interface LocalEntry {
 export interface LocalSharee {
   id: string;
   display_name: string;
+  created_at: string;
 }
 
 export interface Crumb {
@@ -561,6 +562,9 @@ export const api = {
   deleteLocalLink: (id: string) => request<void>('DELETE', `/links/${encodeURIComponent(id)}`),
   localLinkShares: (id: string) =>
     request<{ users: LocalSharee[] }>('GET', `/links/${encodeURIComponent(id)}/shares`),
+  localShareAll: () => request<{ users: LocalSharee[] }>('GET', '/link-shares'),
+  shareAllLocal: (userIds: string[]) => request<void>('POST', '/link-shares', { user_ids: userIds }),
+  revokeAllLocal: (userId: string) => request<void>('DELETE', `/link-shares/${encodeURIComponent(userId)}`),
   updateLocalLinkShares: (id: string, userIds: string[]) =>
     request<void>('PUT', `/links/${encodeURIComponent(id)}/shares`, { user_ids: userIds }),
 

@@ -78,4 +78,25 @@ func TestLocalLinksArePrivateUntilShared(t *testing.T) {
 	if status, body, _ := bob.get("/links/" + created.ID + "/content?path=readme.txt"); status != http.StatusNotFound {
 		t.Errorf("revoked content: %d %s", status, body)
 	}
+
+	// Sharing everything also covers links added afterwards.
+	if status, body = alice.doJSON("POST", "/link-shares", map[string][]string{"user_ids": {bob.ID}}); status != http.StatusNoContent {
+		t.Fatalf("share everything: %d %s", status, body)
+	}
+	if status, body = alice.doJSON("POST", "/links", map[string]string{"path": "."}); status != http.StatusCreated {
+		t.Fatalf("link root: %d %s", status, body)
+	}
+	status, body, _ = bob.get("/links")
+	if status != http.StatusOK || json.Unmarshal(body, &privateList) != nil || len(privateList.Links) != 2 {
+		t.Fatalf("shared everything list: %d %s", status, body)
+	}
+	if status, body = bob.doJSON("POST", "/link-shares", map[string][]string{"user_ids": {alice.ID}}); status != http.StatusForbidden {
+		t.Errorf("non-admin share everything: %d %s", status, body)
+	}
+	if status, body = alice.doJSON("DELETE", "/link-shares/"+bob.ID, nil); status != http.StatusNoContent {
+		t.Fatalf("revoke everything: %d %s", status, body)
+	}
+	if status, body, _ := bob.get("/links/" + created.ID); status != http.StatusNotFound {
+		t.Errorf("after revoking everything: %d %s", status, body)
+	}
 }

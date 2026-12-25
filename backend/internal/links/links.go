@@ -47,8 +47,9 @@ type Entry struct {
 }
 
 type Sharee struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
+	ID          string    `json:"id"`
+	DisplayName string    `json:"display_name"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type linkRow struct {
@@ -141,6 +142,8 @@ func (h *Handler) accessiblePath(r *http.Request, id string) (string, bool, erro
 		WHERE l.id = $1::uuid
 		  AND (l.owner_id = $2::uuid OR EXISTS (
 			SELECT 1 FROM link_shares s WHERE s.link_id = l.id AND s.grantee_id = $2::uuid
+		  ) OR EXISTS (
+			SELECT 1 FROM link_space_shares a WHERE a.owner_id = l.owner_id AND a.grantee_id = $2::uuid
 		  ))`, id, u.ID).Scan(&linked, &canManage)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, errMissing
@@ -216,6 +219,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) error {
 		FROM links l
 		WHERE l.owner_id = $1::uuid OR EXISTS (
 			SELECT 1 FROM link_shares s WHERE s.link_id = l.id AND s.grantee_id = $1::uuid
+		) OR EXISTS (
+			SELECT 1 FROM link_space_shares a WHERE a.owner_id = l.owner_id AND a.grantee_id = $1::uuid
 		)
 		ORDER BY l.path`, u.ID)
 	if err != nil {
@@ -356,7 +361,7 @@ func (h *Handler) Shares(w http.ResponseWriter, r *http.Request) error {
 	if _, _, err := h.ownedPath(r, id); err != nil {
 		return err
 	}
-	rows, err := h.pool.Query(r.Context(), `SELECT u.id::text, u.display_name
+	rows, err := h.pool.Query(r.Context(), `SELECT u.id::text, u.display_name, s.created_at
 		FROM link_shares s JOIN users u ON u.id = s.grantee_id
 		WHERE s.link_id = $1::uuid ORDER BY u.display_name`, id)
 	if err != nil {
@@ -383,6 +388,7 @@ func (h *Handler) UpdateShares(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	seen := make(map[string]struct{}, len(in.UserIDs))
+	keep := make([]string, 0, len(in.UserIDs))
 	for _, userID := range in.UserIDs {
 		if !ids.Valid(userID) || userID == ownerID {
 			return apperror.Validation(map[string]string{"user_ids": "must contain other user ids"})
@@ -391,12 +397,15 @@ func (h *Handler) UpdateShares(w http.ResponseWriter, r *http.Request) error {
 			return apperror.Validation(map[string]string{"user_ids": "must not contain duplicates"})
 		}
 		seen[userID] = struct{}{}
-		var active bool
-		if err := h.pool.QueryRow(r.Context(), `SELECT is_active FROM users WHERE id = $1::uuid`, userID).Scan(&active); errors.Is(err, pgx.ErrNoRows) {
+		keep = append(keep, userID)
+		var allowed bool
+		if err := h.pool.QueryRow(r.Context(), `SELECT is_active OR EXISTS (
+				SELECT 1 FROM link_shares s WHERE s.link_id = $2::uuid AND s.grantee_id = users.id
+			) FROM users WHERE id = $1::uuid`, userID, id).Scan(&allowed); errors.Is(err, pgx.ErrNoRows) {
 			return apperror.Validation(map[string]string{"user_ids": "contains an unknown user"})
 		} else if err != nil {
 			return err
-		} else if !active {
+		} else if !allowed {
 			return apperror.Validation(map[string]string{"user_ids": "cannot share with a disabled user"})
 		}
 	}
@@ -406,16 +415,98 @@ func (h *Handler) UpdateShares(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback(r.Context())
-	if _, err := tx.Exec(r.Context(), `DELETE FROM link_shares WHERE link_id = $1::uuid`, id); err != nil {
+	if _, err := tx.Exec(r.Context(), `DELETE FROM link_shares WHERE link_id = $1::uuid AND grantee_id <> ALL($2::uuid[])`, id, keep); err != nil {
 		return err
 	}
 	for userID := range seen {
-		if _, err := tx.Exec(r.Context(), `INSERT INTO link_shares (link_id, grantee_id) VALUES ($1::uuid, $2::uuid)`, id, userID); err != nil {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO link_shares (link_id, grantee_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, id, userID); err != nil {
 			return err
 		}
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// AllShares lists the people who can open every Local link of the person asking.
+func (h *Handler) AllShares(w http.ResponseWriter, r *http.Request) error {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		return apperror.Unauthorized("unauthenticated", "Authentication required")
+	}
+	rows, err := h.pool.Query(r.Context(), `SELECT u.id::text, u.display_name, a.created_at
+		FROM link_space_shares a JOIN users u ON u.id = a.grantee_id
+		WHERE a.owner_id = $1::uuid ORDER BY u.display_name`, u.ID)
+	if err != nil {
+		return err
+	}
+	people, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Sharee])
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"users": people})
+	return nil
+}
+
+// ShareAll opens every Local link, present and future, to more people.
+func (h *Handler) ShareAll(w http.ResponseWriter, r *http.Request) error {
+	ownerID, err := h.admin(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		UserIDs []string `json:"user_ids"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	for _, userID := range in.UserIDs {
+		if !ids.Valid(userID) || userID == ownerID {
+			return apperror.Validation(map[string]string{"user_ids": "must contain other user ids"})
+		}
+		var active bool
+		if err := tx.QueryRow(r.Context(), `SELECT is_active FROM users WHERE id = $1::uuid`, userID).Scan(&active); errors.Is(err, pgx.ErrNoRows) {
+			return apperror.Validation(map[string]string{"user_ids": "contains an unknown user"})
+		} else if err != nil {
+			return err
+		} else if !active {
+			return apperror.Validation(map[string]string{"user_ids": "cannot share with a disabled user"})
+		}
+		if _, err := tx.Exec(r.Context(), `INSERT INTO link_space_shares (owner_id, grantee_id)
+			VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, ownerID, userID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// RevokeAll removes one person's access to everything. Items shared with them one by one stay shared.
+func (h *Handler) RevokeAll(w http.ResponseWriter, r *http.Request) error {
+	ownerID, err := h.admin(r)
+	if err != nil {
+		return err
+	}
+	userID := r.PathValue("user_id")
+	if !ids.Valid(userID) {
+		return errMissing
+	}
+	tag, err := h.pool.Exec(r.Context(), `DELETE FROM link_space_shares WHERE owner_id = $1::uuid AND grantee_id = $2::uuid`, ownerID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errMissing
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
