@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM golang:1.24-alpine AS build
 WORKDIR /src
-ARG VERSION=1.2.1
+ARG VERSION=1.3.0
 COPY . .
 
 
