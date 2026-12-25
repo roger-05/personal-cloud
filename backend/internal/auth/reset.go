@@ -121,15 +121,17 @@ func (s *Service) ResetPassword(ctx context.Context, email, temp, next string, m
 	now := s.clock()
 	// A correct temporary password gets through a lockout: forgetting a password is how most lockouts happen.
 	blocked := s.limiter.blocked(email, now)
-	tooMany := apperror.TooManyRequests("too_many_attempts", "Too many failed attempts. Try again later.")
+	reject := func() (SessionResult, error) {
+		s.limiter.fail(email, now)
+		if blocked {
+			return SessionResult{}, apperror.TooManyRequests("too_many_attempts", "Too many failed attempts. Try again later.")
+		}
+		return SessionResult{}, errBadTempPassword
+	}
 	u, err := s.store.GetUserByEmail(ctx, email)
 	if errors.Is(err, ErrNotFound) {
 		_, _ = s.hasher.Verify(temp, s.dummyHash)
-		s.limiter.fail(email, now)
-		if blocked {
-			return SessionResult{}, tooMany
-		}
-		return SessionResult{}, errBadTempPassword
+		return reject()
 	}
 	if err != nil {
 		return SessionResult{}, apperror.Internal(err)
@@ -139,11 +141,7 @@ func (s *Service) ResetPassword(ctx context.Context, email, temp, next string, m
 		return SessionResult{}, apperror.Internal(err)
 	}
 	if tempHash == "" || !u.IsActive {
-		s.limiter.fail(email, now)
-		if blocked {
-			return SessionResult{}, tooMany
-		}
-		return SessionResult{}, errBadTempPassword
+		return reject()
 	}
 	hash, err := s.hasher.Hash(next)
 	if err != nil {

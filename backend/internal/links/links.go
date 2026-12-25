@@ -1,5 +1,5 @@
 // Package links serves files that stay where they are on the server, read-only.
-// Administrators choose what to link; every signed-in user can view it.
+// Administrators choose what to link. A link is private to its owner until shared.
 package links
 
 import (
@@ -21,6 +21,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/files"
 	"github.com/roger-05/personal-cloud/backend/internal/httpx"
 	"github.com/roger-05/personal-cloud/backend/internal/ids"
+	"github.com/roger-05/personal-cloud/backend/internal/user"
 )
 
 type Handler struct {
@@ -58,7 +59,7 @@ type linkRow struct {
 	CanManage bool
 }
 
-var errMissing = apperror.New(404, "not_found", "Not found")
+var errMissing = apperror.New(http.StatusNotFound, "not_found", "Not found")
 
 // clean accepts a relative path with no "..", hidden names or backslashes. "" means the root.
 func clean(p string) (string, error) {
@@ -114,9 +115,17 @@ func private(root *os.Root, dir string, info fs.FileInfo) bool {
 
 func (h *Handler) root() (*os.Root, error) {
 	if h.base == "" {
-		return nil, apperror.New(403, "links_not_enabled", "Linking is not set up on this server")
+		return nil, apperror.New(http.StatusForbidden, "links_not_enabled", "Linking is not set up on this server")
 	}
 	return os.OpenRoot(h.base)
+}
+
+func currentUser(r *http.Request) (user.User, error) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		return user.User{}, apperror.Unauthorized("unauthenticated", "Authentication required")
+	}
+	return u, nil
 }
 
 func (h *Handler) admin(r *http.Request) (string, error) {
@@ -131,13 +140,13 @@ func (h *Handler) accessiblePath(r *http.Request, id string) (string, bool, erro
 	if !ids.Valid(id) {
 		return "", false, errMissing
 	}
-	u, ok := auth.UserFromContext(r.Context())
-	if !ok {
-		return "", false, apperror.Unauthorized("unauthenticated", "Authentication required")
+	u, err := currentUser(r)
+	if err != nil {
+		return "", false, err
 	}
 	var linked string
 	var canManage bool
-	err := h.pool.QueryRow(r.Context(), `SELECT l.path, l.owner_id = $2::uuid
+	err = h.pool.QueryRow(r.Context(), `SELECT l.path, l.owner_id = $2::uuid
 		FROM links l
 		WHERE l.id = $1::uuid
 		  AND (l.owner_id = $2::uuid OR EXISTS (
@@ -154,26 +163,41 @@ func (h *Handler) accessiblePath(r *http.Request, id string) (string, bool, erro
 	return linked, canManage, nil
 }
 
-func (h *Handler) ownedPath(r *http.Request, id string) (string, string, error) {
+// requireOwner returns the caller's id if they own the link.
+func (h *Handler) requireOwner(r *http.Request, id string) (string, error) {
 	if !ids.Valid(id) {
-		return "", "", errMissing
+		return "", errMissing
 	}
-	u, ok := auth.UserFromContext(r.Context())
-	if !ok {
-		return "", "", apperror.Unauthorized("unauthenticated", "Authentication required")
+	u, err := currentUser(r)
+	if err != nil {
+		return "", err
 	}
-	var linked, ownerID string
-	err := h.pool.QueryRow(r.Context(), `SELECT path, owner_id::text FROM links WHERE id = $1::uuid`, id).Scan(&linked, &ownerID)
+	var ownerID string
+	err = h.pool.QueryRow(r.Context(), `SELECT owner_id::text FROM links WHERE id = $1::uuid`, id).Scan(&ownerID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", errMissing
+		return "", errMissing
 	}
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	if ownerID != u.ID {
-		return "", "", errMissing
+		return "", errMissing
 	}
-	return linked, ownerID, nil
+	return ownerID, nil
+}
+
+func displayName(p string) string {
+	if p == "." {
+		return "Everything"
+	}
+	return path.Base(p)
+}
+
+func contentType(name string) string {
+	if ct := mime.TypeByExtension(strings.ToLower(path.Ext(name))); ct != "" {
+		return ct
+	}
+	return "application/octet-stream"
 }
 
 func list(root *os.Root, p string) ([]Entry, error) {
@@ -211,9 +235,9 @@ func list(root *os.Root, p string) ([]Entry, error) {
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) error {
-	u, ok := auth.UserFromContext(r.Context())
-	if !ok {
-		return apperror.Unauthorized("unauthenticated", "Authentication required")
+	u, err := currentUser(r)
+	if err != nil {
+		return err
 	}
 	rows, err := h.pool.Query(r.Context(), `SELECT l.id::text, l.path, l.owner_id = $1::uuid
 		FROM links l
@@ -238,11 +262,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) error {
 		}
 		defer root.Close()
 		for _, row := range found {
-			name := path.Base(row.Path)
-			if row.Path == "." {
-				name = "Everything"
-			}
-			link := Link{ID: row.ID, Path: row.Path, CanManage: row.CanManage, Name: name}
+			link := Link{ID: row.ID, Path: row.Path, CanManage: row.CanManage, Name: displayName(row.Path)}
 			if info, err := lookup(root, row.Path); err == nil {
 				link.Dir, link.SizeBytes, link.Available = info.IsDir(), info.Size(), true
 			}
@@ -268,12 +288,8 @@ func (h *Handler) Describe(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	name := path.Base(linked)
-	if linked == "." {
-		name = "Everything"
-	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"link": Link{
-		ID: id, Path: linked, CanManage: canManage, Name: name, Dir: info.IsDir(), SizeBytes: info.Size(), Available: true,
+		ID: id, Path: linked, CanManage: canManage, Name: displayName(linked), Dir: info.IsDir(), SizeBytes: info.Size(), Available: true,
 	}})
 	return nil
 }
@@ -358,7 +374,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) Shares(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	if _, _, err := h.ownedPath(r, id); err != nil {
+	if _, err := h.requireOwner(r, id); err != nil {
 		return err
 	}
 	rows, err := h.pool.Query(r.Context(), `SELECT u.id::text, u.display_name, s.created_at
@@ -377,7 +393,7 @@ func (h *Handler) Shares(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) UpdateShares(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	_, ownerID, err := h.ownedPath(r, id)
+	ownerID, err := h.requireOwner(r, id)
 	if err != nil {
 		return err
 	}
@@ -414,11 +430,11 @@ func (h *Handler) UpdateShares(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(r.Context())
+	defer func() { _ = tx.Rollback(r.Context()) }()
 	if _, err := tx.Exec(r.Context(), `DELETE FROM link_shares WHERE link_id = $1::uuid AND grantee_id <> ALL($2::uuid[])`, id, keep); err != nil {
 		return err
 	}
-	for userID := range seen {
+	for _, userID := range keep {
 		if _, err := tx.Exec(r.Context(), `INSERT INTO link_shares (link_id, grantee_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, id, userID); err != nil {
 			return err
 		}
@@ -432,9 +448,9 @@ func (h *Handler) UpdateShares(w http.ResponseWriter, r *http.Request) error {
 
 // AllShares lists the people who can open every Local link of the person asking.
 func (h *Handler) AllShares(w http.ResponseWriter, r *http.Request) error {
-	u, ok := auth.UserFromContext(r.Context())
-	if !ok {
-		return apperror.Unauthorized("unauthenticated", "Authentication required")
+	u, err := currentUser(r)
+	if err != nil {
+		return err
 	}
 	rows, err := h.pool.Query(r.Context(), `SELECT u.id::text, u.display_name, a.created_at
 		FROM link_space_shares a JOIN users u ON u.id = a.grantee_id
@@ -466,7 +482,7 @@ func (h *Handler) ShareAll(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(r.Context())
+	defer func() { _ = tx.Rollback(r.Context()) }()
 	for _, userID := range in.UserIDs {
 		if !ids.Valid(userID) || userID == ownerID {
 			return apperror.Validation(map[string]string{"user_ids": "must contain other user ids"})
@@ -512,27 +528,36 @@ func (h *Handler) RevokeAll(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// Content lists a directory or sends a file within one link.
-func (h *Handler) Content(w http.ResponseWriter, r *http.Request) error {
-	id := r.PathValue("id")
-	linked, _, err := h.accessiblePath(r, id)
+// resolve finds the requested item inside a link the caller can access. The caller closes root.
+func (h *Handler) resolve(r *http.Request) (root *os.Root, p string, info fs.FileInfo, err error) {
+	linked, _, err := h.accessiblePath(r, r.PathValue("id"))
 	if err != nil {
-		return err
+		return nil, "", nil, err
 	}
 	sub, err := clean(r.URL.Query().Get("path"))
 	if err != nil {
-		return err
+		return nil, "", nil, err
 	}
-	root, err := h.root()
+	root, err = h.root()
+	if err != nil {
+		return nil, "", nil, err
+	}
+	p = path.Join(linked, sub)
+	info, err = lookup(root, p)
+	if err != nil {
+		root.Close()
+		return nil, "", nil, err
+	}
+	return root, p, info, nil
+}
+
+// Content lists a directory or sends a file within one link.
+func (h *Handler) Content(w http.ResponseWriter, r *http.Request) error {
+	root, p, info, err := h.resolve(r)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	p := path.Join(linked, sub)
-	info, err := lookup(root, p)
-	if err != nil {
-		return err
-	}
 	if info.IsDir() {
 		entries, err := list(root, p)
 		if err != nil {
@@ -550,23 +575,12 @@ func (h *Handler) Content(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) error {
-	id := r.PathValue("id")
-	linked, _, err := h.accessiblePath(r, id)
-	if err != nil {
-		return err
-	}
-	sub, err := clean(r.URL.Query().Get("path"))
-	if err != nil {
-		return err
-	}
-	root, err := h.root()
+	root, p, info, err := h.resolve(r)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	p := path.Join(linked, sub)
-	info, err := lookup(root, p)
-	if err != nil || info.IsDir() {
+	if info.IsDir() {
 		return errMissing
 	}
 	f, err := root.Open(p)
@@ -574,11 +588,7 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) error {
 		return errMissing
 	}
 	defer f.Close()
-	ct := mime.TypeByExtension(strings.ToLower(path.Ext(info.Name())))
-	if ct == "" {
-		ct = "application/octet-stream"
-	}
-	preview, err := files.PreviewFromReaderAt(info.Name(), ct, f, info.Size())
+	preview, err := files.PreviewFromReaderAt(info.Name(), contentType(info.Name()), f, info.Size())
 	if err != nil {
 		return apperror.Internal(err)
 	}
@@ -588,10 +598,7 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) error {
 
 // send shows media and PDFs in the browser; everything else (HTML, SVG, ...) is a download.
 func send(w http.ResponseWriter, r *http.Request, info fs.FileInfo, f *os.File) error {
-	ct := mime.TypeByExtension(strings.ToLower(path.Ext(info.Name())))
-	if ct == "" {
-		ct = "application/octet-stream"
-	}
+	ct := contentType(info.Name())
 	disposition := "attachment"
 	if r.URL.Query().Get("download") != "1" {
 		verified, valid, err := files.InlineMIME(info.Name(), ct, f)

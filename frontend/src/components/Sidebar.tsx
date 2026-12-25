@@ -30,9 +30,8 @@ const NAV: NavItem[] = [
 export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () => void }) {
   const pathname = usePathname();
   const { state, logout } = useAuth();
-  const user = state.status === 'authenticated' ? state.user : null;
-
-  if (!user) return null;
+  if (state.status !== 'authenticated') return null;
+  const { user } = state;
 
   return (
     <aside className={`sidebar${open ? ' open' : ''}`} aria-label="Primary">

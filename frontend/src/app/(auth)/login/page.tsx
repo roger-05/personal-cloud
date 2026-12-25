@@ -7,6 +7,12 @@ import { Field } from '@/components/Field';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 
+const COPY = {
+  signin: { title: 'Sign in', intro: 'Welcome back. Enter your details to open your cloud.', submit: 'Sign in' },
+  forgot: { title: 'Forgot password', intro: 'Your administrator will be asked for a temporary password.', submit: 'Send request' },
+  reset: { title: 'Choose a new password', intro: 'Your temporary password was accepted. Set your own to continue.', submit: 'Set password' },
+};
+
 export default function LoginPage() {
   const { login, resetPassword } = useAuth();
   const router = useRouter();
@@ -16,7 +22,7 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<'signin' | 'forgot' | 'reset'>('signin');
+  const [mode, setMode] = useState<keyof typeof COPY>('signin');
   const [newPassword, setNewPassword] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -38,7 +44,6 @@ export default function LoginPage() {
         await api.requestPasswordReset(email);
         setNotice('Request sent. Contact your administrator for a temporary password, then sign in with it here.');
         setMode('signin');
-        setBusy(false);
       } else if (mode === 'reset') {
         await resetPassword({ email, temporary_password: password, new_password: newPassword });
       } else {
@@ -68,14 +73,8 @@ export default function LoginPage() {
 
   return (
     <form className="auth-card" onSubmit={onSubmit} noValidate>
-      <h1>{mode === 'signin' ? 'Sign in' : mode === 'forgot' ? 'Forgot password' : 'Choose a new password'}</h1>
-      <p className="muted">
-        {mode === 'signin'
-          ? 'Welcome back. Enter your details to open your cloud.'
-          : mode === 'forgot'
-            ? 'Your administrator will be asked for a temporary password.'
-            : 'Your temporary password was accepted. Set your own to continue.'}
-      </p>
+      <h1>{COPY[mode].title}</h1>
+      <p className="muted">{COPY[mode].intro}</p>
 
       <div role="alert" aria-live="polite">
         {error && <p className="form-error">{error}</p>}
@@ -120,7 +119,7 @@ export default function LoginPage() {
       )}
 
       <button type="submit" className="btn btn-primary" disabled={busy}>
-        {busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : mode === 'forgot' ? 'Send request' : 'Set password'}
+        {busy ? 'Please wait…' : COPY[mode].submit}
       </button>
 
       <p className="auth-switch">

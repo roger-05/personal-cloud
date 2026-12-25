@@ -48,8 +48,6 @@ export interface LocalLink {
   available: boolean;
 }
 
-export type LocalLinkDetails = LocalLink;
-
 export interface LocalEntry {
   name: string;
   dir: boolean;
@@ -551,7 +549,7 @@ export const api = {
   recent: (limit = 50) => request<{ items: SearchItem[] }>('GET', `/recent?limit=${limit}`),
 
   localLinks: () => request<{ links: LocalLink[] }>('GET', '/links'),
-  localLink: (id: string) => request<{ link: LocalLinkDetails }>('GET', `/links/${encodeURIComponent(id)}`),
+  localLink: (id: string) => request<{ link: LocalLink }>('GET', `/links/${encodeURIComponent(id)}`),
   browseLocal: (path: string) =>
     request<{ entries: LocalEntry[] }>('GET', `/links/browse?path=${encodeURIComponent(path)}`),
   localContents: (id: string, path: string) =>

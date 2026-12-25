@@ -3,13 +3,14 @@
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/Icon';
-import { api, localLinksChangedEvent, type LocalLink } from '@/lib/api';
+import { api, localLinksChangedEvent, type LocalEntry, type LocalLink } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { iconFor } from '@/lib/fileKinds';
 import { formatBytes } from '@/lib/format';
 import { Modal, errorText } from '@/components/files/Dialogs';
 import { ContextMenu, type MenuEntry } from '@/components/files/ContextMenu';
 import { LocalAccessDialog } from './LocalAccessDialog';
+import { joinPath, moveItemFocus } from './items';
 
 export function LocalLinksPage() {
   const router = useRouter();
@@ -86,12 +87,8 @@ export function LocalLinksPage() {
         if (event.key === 'Enter') {
           event.preventDefault();
           activate(link);
-        } else if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) {
-          event.preventDefault();
-          const all = Array.from(document.querySelectorAll<HTMLElement>('[data-item]'));
-          const index = all.indexOf(event.currentTarget as HTMLElement);
-          const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
-          all[Math.min(all.length - 1, Math.max(0, index + step))]?.focus();
+        } else {
+          moveItemFocus(event);
         }
       },
       onContextMenu: (event: React.MouseEvent) => showMenu(event, link),
@@ -124,18 +121,17 @@ export function LocalLinksPage() {
         ) : (
           <div className="file-grid" role="list" aria-label="Linked files and folders">
             {links.map((link) => {
-              const name = link.name;
               const props = itemProps(link);
               const actions = actionsFor(link);
               return (
                 <div key={link.id} {...props} className={`${props.className}file-card`}>
                   <div className="card-top">
-                    <Icon name={link.dir ? 'folder' : iconFor('', name)} size={34} className={link.dir ? 'icon-folder' : 'icon-file'} />
+                    <Icon name={link.dir ? 'folder' : iconFor('', link.name)} size={34} className={link.dir ? 'icon-folder' : 'icon-file'} />
                     {actions.length > 0 && (
                       <button
                         type="button"
                         className="icon-btn icon-btn-sm more-btn"
-                        aria-label={`Actions for ${name}`}
+                        aria-label={`Actions for ${link.name}`}
                         aria-haspopup="menu"
                         onClick={(event) => {
                           event.stopPropagation();
@@ -148,7 +144,7 @@ export function LocalLinksPage() {
                       </button>
                     )}
                   </div>
-                  <span className="card-name" title={link.path}>{name}</span>
+                  <span className="card-name" title={link.path}>{link.name}</span>
                   <span className="card-meta muted">
                     {!link.available ? 'Source unavailable' : link.path === '.' ? 'Server root' : `/${link.path}`}
                     {link.available && !link.dir ? ` · ${formatBytes(link.size_bytes)}` : ''}
@@ -181,13 +177,9 @@ export function LocalLinksPage() {
   );
 }
 
-function joinPath(parent: string, child: string) {
-  return parent ? `${parent}/${child}` : child;
-}
-
 function LocalPicker({ onAdded, onClose }: { onAdded: () => Promise<void>; onClose: () => void }) {
   const [path, setPath] = useState('');
-  const [entries, setEntries] = useState<Awaited<ReturnType<typeof api.browseLocal>>['entries'] | null>(null);
+  const [entries, setEntries] = useState<LocalEntry[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

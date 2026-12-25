@@ -3,15 +3,16 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/Icon';
-import { api, localContentUrl, type LocalEntry, type LocalLinkDetails } from '@/lib/api';
+import { api, localContentUrl, type LocalEntry, type LocalLink } from '@/lib/api';
 import { iconFor } from '@/lib/fileKinds';
 import { formatBytes } from '@/lib/format';
 import { Modal, errorText } from '@/components/files/Dialogs';
 import { PreviewBody } from '@/components/files/PreviewBody';
 import { ContextMenu, type MenuEntry } from '@/components/files/ContextMenu';
+import { joinPath, moveItemFocus } from './items';
 
 export function LocalExplorer({ linkId }: { linkId: string }) {
-  const [link, setLink] = useState<LocalLinkDetails | null>(null);
+  const [link, setLink] = useState<LocalLink | null>(null);
   const [entries, setEntries] = useState<LocalEntry[]>([]);
   const [path, setPath] = useState('');
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -76,7 +77,7 @@ export function LocalExplorer({ linkId }: { linkId: string }) {
   const openItem = (entry: LocalEntry) => {
     setSelected(entry.name);
     if (entry.dir) {
-      navigateTo(path ? `${path}/${entry.name}` : entry.name);
+      navigateTo(joinPath(path, entry.name));
     } else {
       setPreview(entry);
     }
@@ -140,16 +141,16 @@ export function LocalExplorer({ linkId }: { linkId: string }) {
         if (event.key === 'Enter') {
           event.preventDefault();
           openItem(entry);
-        } else if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) {
-          event.preventDefault();
-          const all = Array.from(document.querySelectorAll<HTMLElement>('[data-item]'));
-          const index = all.indexOf(event.currentTarget as HTMLElement);
-          const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
-          all[Math.min(all.length - 1, Math.max(0, index + step))]?.focus();
+        } else {
+          moveItemFocus(event);
         }
       },
       onContextMenu: (event: React.MouseEvent) => showMenu(event, entry),
     };
+  }
+
+  function clearSelection(event: React.MouseEvent) {
+    if (event.target === event.currentTarget) setSelected(null);
   }
 
   if (loading && !link) {
@@ -207,9 +208,7 @@ export function LocalExplorer({ linkId }: { linkId: string }) {
       <div
         className="explorer-body"
         aria-label="Local files"
-        onClick={(event) => {
-          if (event.target === event.currentTarget) setSelected(null);
-        }}
+        onClick={clearSelection}
       >
         {loading ? (
           <p className="muted explorer-note" role="status">Loading…</p>
@@ -223,9 +222,7 @@ export function LocalExplorer({ linkId }: { linkId: string }) {
             className="file-grid"
             role="list"
             aria-label="Files and folders"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) setSelected(null);
-            }}
+            onClick={clearSelection}
           >
             {entries.map((entry) => {
               const props = itemProps(entry);
@@ -250,9 +247,7 @@ export function LocalExplorer({ linkId }: { linkId: string }) {
             className="file-list"
             role="list"
             aria-label="Files and folders"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) setSelected(null);
-            }}
+            onClick={clearSelection}
           >
             <div className="list-head" aria-hidden="true">
               <span>Name</span><span>Size</span><span>Modified</span><span />
@@ -260,11 +255,7 @@ export function LocalExplorer({ linkId }: { linkId: string }) {
             {entries.map((entry) => {
               const props = itemProps(entry);
               return (
-                <div
-                  key={entry.name}
-                  {...props}
-                  className={`${props.className}file-row`}
-                >
+                <div key={entry.name} {...props} className={`${props.className}file-row`}>
                   <span className="row-name">
                     <Icon
                       name={entry.dir ? 'folder' : iconFor('', entry.name)}
@@ -316,10 +307,6 @@ export function LocalExplorer({ linkId }: { linkId: string }) {
   );
 }
 
-function joined(parent: string, child: string) {
-  return parent ? `${parent}/${child}` : child;
-}
-
-function previewPath(link: LocalLinkDetails, parent: string, name: string) {
-  return link.dir ? joined(parent, name) : '';
+function previewPath(link: LocalLink, parent: string, name: string) {
+  return link.dir ? joinPath(parent, name) : '';
 }

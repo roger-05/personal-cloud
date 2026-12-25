@@ -188,8 +188,7 @@ func PreviewFromReaderAt(name, mimeType string, h io.ReaderAt, size int64) (Prev
 	none := func(reason string) (Preview, error) {
 		return Preview{Kind: "none", Reason: reason, MimeType: mimeType}, nil
 	}
-	switch p.Kind {
-	case "none":
+	if p.Kind == "none" {
 		return none("unsupported_type")
 	}
 
