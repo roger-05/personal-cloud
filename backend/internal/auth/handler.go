@@ -10,6 +10,7 @@ import (
 	"github.com/roger-05/personal-cloud/backend/internal/apperror"
 	"github.com/roger-05/personal-cloud/backend/internal/audit"
 	"github.com/roger-05/personal-cloud/backend/internal/httpx"
+	"github.com/roger-05/personal-cloud/backend/internal/ids"
 	"github.com/roger-05/personal-cloud/backend/internal/user"
 )
 
@@ -174,6 +175,83 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) error {
 	h.rec(r, audit.Event{Name: audit.AuthPasswordChanged, Success: true, ActorID: u.ID, ActorLabel: u.Email, Detail: map[string]any{"other_sessions_ended": others}})
 	h.setSessionCookie(w, res)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"user": res.User, "other_sessions_ended": others})
+	return nil
+}
+
+func (h *Handler) RequestReset(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Email string `json:"email"`
+	}
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	id, created, err := h.svc.RequestReset(r.Context(), req.Email)
+	if err != nil {
+		return err
+	}
+	if created {
+		h.rec(r, audit.Event{Name: audit.AuthResetRequested, Success: true, TargetUserID: id, ActorLabel: normalizeEmail(req.Email)})
+	}
+	w.WriteHeader(http.StatusAccepted)
+	return nil
+}
+
+func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Email             string `json:"email"`
+		TemporaryPassword string `json:"temporary_password"`
+		NewPassword       string `json:"new_password"`
+	}
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	res, err := h.svc.ResetPassword(r.Context(), req.Email, req.TemporaryPassword, req.NewPassword, clientMeta(r))
+	if err != nil {
+		h.rec(r, audit.Event{Name: audit.AuthPasswordReset, ActorLabel: req.Email, Detail: map[string]any{"reason": errCode(err)}})
+		return err
+	}
+	h.rec(r, audit.Event{Name: audit.AuthPasswordReset, Success: true, ActorID: res.User.ID, ActorLabel: res.User.Email})
+	h.setSessionCookie(w, res)
+	httpx.WriteJSON(w, http.StatusOK, userResponse{User: res.User})
+	return nil
+}
+
+func (h *Handler) AdminListResets(w http.ResponseWriter, r *http.Request) error {
+	list, err := h.svc.ListResets(r.Context())
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"requests": list})
+	return nil
+}
+
+func (h *Handler) AdminTempPassword(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	if !ids.Valid(id) {
+		return apperror.NotFound("not_found", "User not found")
+	}
+	admin, _ := UserFromContext(r.Context())
+	u, temp, expires, err := h.svc.IssueTempPassword(r.Context(), admin.ID, id)
+	if err != nil {
+		return err
+	}
+	h.rec(r, audit.Event{Name: audit.AdminTempPassword, Success: true, ActorID: admin.ID, ActorLabel: admin.Email, TargetUserID: u.ID, Detail: map[string]any{"email": u.Email}})
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"temporary_password": temp, "expires_at": expires})
+	return nil
+}
+
+func (h *Handler) AdminDismissReset(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	if !ids.Valid(id) {
+		return apperror.NotFound("not_found", "User not found")
+	}
+	admin, _ := UserFromContext(r.Context())
+	if err := h.svc.DismissReset(r.Context(), id); err != nil {
+		return err
+	}
+	h.rec(r, audit.Event{Name: audit.AdminResetDismissed, Success: true, ActorID: admin.ID, ActorLabel: admin.Email, TargetUserID: id})
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

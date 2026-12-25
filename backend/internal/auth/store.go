@@ -25,6 +25,14 @@ type NewUser struct {
 	PasswordHash string
 }
 
+type PasswordReset struct {
+	UserID      string     `json:"user_id"`
+	Email       string     `json:"email"`
+	DisplayName string     `json:"display_name"`
+	RequestedAt time.Time  `json:"requested_at"`
+	ExpiresAt   *time.Time `json:"expires_at"` // nil until a temporary password is issued
+}
+
 type Session struct {
 	UserID    string
 	TokenHash []byte
@@ -45,6 +53,15 @@ type Store interface {
 	UpdateDisplayName(ctx context.Context, userID, name string) (user.User, error)
 	// ChangePassword replaces the password hash and deletes all of the user's sessions in one transaction.
 	ChangePassword(ctx context.Context, userID, passwordHash string) (revoked int64, err error)
+
+	// RequestReset records a request from an active account. created is false for unknown addresses and repeats.
+	RequestReset(ctx context.Context, email string, now time.Time) (userID string, created bool, err error)
+	ListResets(ctx context.Context) ([]PasswordReset, error)
+	SetTempPassword(ctx context.Context, userID, hash string, now, expires time.Time) error
+	GetTempPassword(ctx context.Context, userID string, now time.Time) (string, error)
+	// CompleteReset uses up the temporary password, sets the new one and ends all sessions and desktop devices.
+	CompleteReset(ctx context.Context, userID, tempHash, passwordHash string, now time.Time) error
+	ClearReset(ctx context.Context, userID string) error
 
 	CreateSession(ctx context.Context, s Session) error
 
@@ -268,6 +285,9 @@ func (s *PostgresStore) ChangePassword(ctx context.Context, userID, passwordHash
 	if err != nil {
 		return 0, fmt.Errorf("delete sessions: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1::uuid`, userID); err != nil {
+		return 0, fmt.Errorf("clear password reset: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)
 	}
@@ -328,4 +348,101 @@ func (s *PostgresStore) HasUsers(ctx context.Context) (bool, error) {
 	var has bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&has)
 	return has, err
+}
+
+func (s *PostgresStore) RequestReset(ctx context.Context, email string, now time.Time) (string, bool, error) {
+	var id string
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO password_resets (user_id, requested_at)
+		 SELECT id, $2 FROM users WHERE email = $1 AND is_active
+		 ON CONFLICT (user_id) DO UPDATE SET requested_at = $2, temp_hash = NULL, expires_at = NULL
+		 WHERE password_resets.expires_at <= $2
+		 RETURNING user_id::text`, email, now).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("request password reset: %w", err)
+	}
+	return id, true, nil
+}
+
+func (s *PostgresStore) ListResets(ctx context.Context) ([]PasswordReset, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT u.id::text, u.email, u.display_name, r.requested_at, r.expires_at
+		 FROM password_resets r JOIN users u ON u.id = r.user_id
+		 WHERE u.is_active ORDER BY r.requested_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list password resets: %w", err)
+	}
+	defer rows.Close()
+	out := []PasswordReset{}
+	for rows.Next() {
+		var r PasswordReset
+		if err := rows.Scan(&r.UserID, &r.Email, &r.DisplayName, &r.RequestedAt, &r.ExpiresAt); err != nil {
+			return nil, fmt.Errorf("scan password reset: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) SetTempPassword(ctx context.Context, userID, hash string, now, expires time.Time) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO password_resets (user_id, requested_at, temp_hash, expires_at) VALUES ($1::uuid, $2, $3, $4)
+		 ON CONFLICT (user_id) DO UPDATE SET temp_hash = $3, expires_at = $4`, userID, now, hash, expires)
+	if err != nil {
+		return fmt.Errorf("set temporary password: %w", err)
+	}
+	return nil
+}
+
+func (s *PostgresStore) GetTempPassword(ctx context.Context, userID string, now time.Time) (string, error) {
+	var hash string
+	err := s.pool.QueryRow(ctx,
+		`SELECT temp_hash FROM password_resets WHERE user_id = $1::uuid AND expires_at > $2`, userID, now).Scan(&hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("get temporary password: %w", err)
+	}
+	return hash, nil
+}
+
+func (s *PostgresStore) CompleteReset(ctx context.Context, userID, tempHash, passwordHash string, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// The delete goes first so that two simultaneous attempts cannot both use one temporary password.
+	tag, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1::uuid AND temp_hash = $2 AND expires_at > $3`, userID, tempHash, now)
+	if err != nil {
+		return fmt.Errorf("use temporary password: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1::uuid`, []any{userID, passwordHash}},
+		{`DELETE FROM sessions WHERE user_id = $1::uuid`, []any{userID}},
+		{`UPDATE sync_devices SET revoked_at = now() WHERE owner_id = $1::uuid AND revoked_at IS NULL`, []any{userID}},
+	} {
+		if _, err := tx.Exec(ctx, q.sql, q.args...); err != nil {
+			return fmt.Errorf("reset password: %w", err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresStore) ClearReset(ctx context.Context, userID string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1::uuid`, userID); err != nil {
+		return fmt.Errorf("clear password reset: %w", err)
+	}
+	return nil
 }

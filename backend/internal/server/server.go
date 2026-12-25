@@ -83,6 +83,9 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/v1/auth/login", pub(authH.Login))
 	mux.Handle("POST /api/v1/auth/logout", pub(authH.Logout))
 
+	mux.Handle("POST /api/v1/auth/password-reset-request", pub(authH.RequestReset))
+	mux.Handle("POST /api/v1/auth/reset-password", pub(authH.ResetPassword))
+
 	mux.Handle("GET /api/v1/auth/me", usr(authH.Me))
 	mux.Handle("PATCH /api/v1/auth/me", usr(authH.UpdateMe))
 	mux.Handle("POST /api/v1/auth/change-password", usr(authH.ChangePassword))
@@ -180,6 +183,9 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/admin/users", adm(d.Admin.ListUsers))
 	mux.Handle("POST /api/v1/admin/users", adm(authH.AdminCreateUser))
 	mux.Handle("GET /api/v1/admin/users/{id}", adm(d.Admin.GetUser))
+	mux.Handle("GET /api/v1/admin/password-resets", adm(authH.AdminListResets))
+	mux.Handle("DELETE /api/v1/admin/password-resets/{id}", adm(authH.AdminDismissReset))
+	mux.Handle("POST /api/v1/admin/users/{id}/temporary-password", adm(authH.AdminTempPassword))
 	mux.Handle("GET /api/v1/admin/activity", adm(d.Admin.Activity))
 
 	mux.Handle("PATCH /api/v1/admin/users/{id}", adm(d.Admin.UpdateUser))
@@ -241,7 +247,8 @@ func (l *limits) classify(r *http.Request) *httpx.RateLimiter {
 	switch {
 	case strings.HasPrefix(p, "/api/v1/health"):
 		return nil
-	case r.Method == http.MethodPost && (p == "/api/v1/auth/login" || p == "/api/v1/auth/register" || p == "/api/v1/auth/change-password"):
+	case r.Method == http.MethodPost && (p == "/api/v1/auth/login" || p == "/api/v1/auth/register" || p == "/api/v1/auth/change-password" ||
+		p == "/api/v1/auth/password-reset-request" || p == "/api/v1/auth/reset-password"):
 		return l.auth
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/v1/public/shares/") && strings.HasSuffix(p, "/unlock"):
 		return l.auth

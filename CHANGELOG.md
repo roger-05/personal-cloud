@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Forgot password: users send a request, an administrator generates a single-use temporary password (15 minutes), and the user sets a new one.
+
 ## 1.2.0
 
 - **Files are now private by default.** Nobody can open another user's files, administrators included. Existing files stay with their owners; anything you relied on seeing from other accounts must now be shared with you.

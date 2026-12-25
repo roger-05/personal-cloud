@@ -192,3 +192,19 @@ func (f *fakeStore) HasUsers(context.Context) (bool, error) {
 	defer f.mu.Unlock()
 	return len(f.users) > 0, nil
 }
+
+// The reset flow is tested against PostgreSQL in the server package.
+func (f *fakeStore) RequestReset(context.Context, string, time.Time) (string, bool, error) {
+	return "", false, nil
+}
+func (f *fakeStore) ListResets(context.Context) ([]PasswordReset, error) { return nil, nil }
+func (f *fakeStore) SetTempPassword(context.Context, string, string, time.Time, time.Time) error {
+	return nil
+}
+func (f *fakeStore) GetTempPassword(context.Context, string, time.Time) (string, error) {
+	return "", ErrNotFound
+}
+func (f *fakeStore) CompleteReset(context.Context, string, string, string, time.Time) error {
+	return ErrNotFound
+}
+func (f *fakeStore) ClearReset(context.Context, string) error { return nil }

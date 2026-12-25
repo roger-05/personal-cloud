@@ -371,6 +371,14 @@ export interface AdminDeviceRow {
   owner_name: string;
 }
 
+export interface PasswordResetRequest {
+  user_id: string;
+  email: string;
+  display_name: string;
+  requested_at: string;
+  expires_at: string | null;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -445,6 +453,13 @@ export const api = {
   updateMe: (display_name: string) => request<{ user: User }>('PATCH', '/auth/me', { display_name }),
   changePassword: (input: { current_password: string; new_password: string }) =>
     request<{ user: User; other_sessions_ended: number }>('POST', '/auth/change-password', input),
+  requestPasswordReset: (email: string) => request<void>('POST', '/auth/password-reset-request', { email }),
+  resetPassword: (input: { email: string; temporary_password: string; new_password: string }) =>
+    request<{ user: User }>('POST', '/auth/reset-password', input),
+  adminPasswordResets: () => request<{ requests: PasswordResetRequest[] }>('GET', '/admin/password-resets'),
+  adminDismissReset: (id: string) => request<void>('DELETE', `/admin/password-resets/${encodeURIComponent(id)}`),
+  adminTempPassword: (id: string) =>
+    request<{ temporary_password: string; expires_at: string }>('POST', `/admin/users/${encodeURIComponent(id)}/temporary-password`),
   myDevices: () => request<{ devices: MyDevice[] }>('GET', '/sync/devices'),
   revokeMyDevice: (id: string) => request<void>('DELETE', `/sync/devices/${encodeURIComponent(id)}`),
   listFolder: (id: string | null, ownerId?: string) =>

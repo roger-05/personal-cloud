@@ -156,6 +156,11 @@ func (s *Service) Login(ctx context.Context, in LoginInput, meta ClientMeta) (Se
 
 	now := s.clock()
 	if s.limiter.blocked(email, now) {
+		if u, err := s.store.GetUserByEmail(ctx, email); err == nil && u.IsActive {
+			if temp, err := s.matchTempPassword(ctx, u.ID, in.Password); err == nil && temp != "" {
+				return SessionResult{}, apperror.Forbidden("password_change_required", "Choose a new password to continue")
+			}
+		}
 		return SessionResult{}, apperror.TooManyRequests("too_many_attempts", "Too many failed login attempts. Try again later.")
 	}
 
@@ -174,6 +179,14 @@ func (s *Service) Login(ctx context.Context, in LoginInput, meta ClientMeta) (Se
 		return SessionResult{}, apperror.Internal(fmt.Errorf("verify password for user %s: %w", u.ID, err))
 	}
 	if !ok {
+		temp, err := s.matchTempPassword(ctx, u.ID, in.Password)
+		if err != nil {
+			return SessionResult{}, apperror.Internal(err)
+		}
+		if temp != "" && u.IsActive {
+			// No session: a temporary password is only good for choosing a new one.
+			return SessionResult{}, apperror.Forbidden("password_change_required", "Choose a new password to continue")
+		}
 		s.limiter.fail(email, now)
 		return SessionResult{}, errInvalidCredentials
 	}
@@ -182,6 +195,10 @@ func (s *Service) Login(ctx context.Context, in LoginInput, meta ClientMeta) (Se
 	}
 
 	s.limiter.reset(email)
+	// Signing in with the real password means the reset is no longer wanted.
+	if err := s.store.ClearReset(ctx, u.ID); err != nil {
+		return SessionResult{}, apperror.Internal(err)
+	}
 	return s.StartSession(ctx, u, meta)
 }
 

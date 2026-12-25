@@ -56,7 +56,19 @@ The Admin page shows storage health, activity, and the audit log (sign-ins, bloc
 
 ## Known limitations / Future Updates
 
-- Administrators cannot reset another user's password (WILL ADD)
+- Administrators can reset another user's password (see below), so an administrator could take over an account. It is audit-logged and the owner's old password stops working, but it cannot be prevented.
 - Files are private by default; anyone with a sharing key can read all of that user's folders (read-only) until the key is regenerated.
 - The server (and so whoever administers the machine) can still read files on disk; there is no end-to-end encryption.
-- No end-to-end encryption, no two-factor sign-in, no email (so no password-reset mail) (MIGHT ADD)
+- No end-to-end encryption, no two-factor sign-in, no email (temporary passwords are handed over by you) (MIGHT ADD)
+
+## Password resets
+
+Requests appear under **Admin > Audit log > Password requests**. Confirm who is asking, choose **Generate password**, and give it to them in person or over a trusted channel. It is shown once, lasts 15 minutes and works once. The old password keeps working until the temporary one is used. Using it signs the user out of all browsers and desktop devices.
+
+If you are the only administrator and forgot your own password, run this on the server, then sign in with the printed password:
+
+```bash
+./pc temp-password you@example.com
+```
+
+It works for any account, needs no sign-in, and is audit-logged. Anyone who can run commands on the server can use it.

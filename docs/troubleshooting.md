@@ -14,7 +14,7 @@ First look: `./pc status` and `./pc logs`.
 | Permission denied on the storage folder | Check the folder is on a normal disk and that `PC_UID`/`PC_GID` in `.env` match `id -u` and `id -g`. |
 | Upload refused: storage limit | The user reached their limit. Admin page, raise it. |
 | Disk full | Free space or move `STORAGE_PATH`. Empty trash; lower `VERSION_RETENTION_COUNT`. |
-| Forgot password | Not recoverable yet. will add in future |
+| Forgot password | Choose **Forgot password?** on the sign-in page, then ask your administrator for a temporary password. Only administrator? Run `./pc temp-password you@example.com` on the server. |
 | Cannot reach it from another device | Re-run setup choosing network access, check the computer's firewall allows TCP 3000, and that `FRONTEND_BIND` is not `127.0.0.1`. |
 | Update failed | Nothing was changed if the backup failed. If the new version misbehaves: `./pc restore backups/<newest>`. |
 

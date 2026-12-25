@@ -1,33 +1,7 @@
 openapi: 3.0.3
 info:
   title: Personal Cloud API
-  version: 1.0.0
-  description: |
-    REST API for Personal Cloud (Phase 2: authentication and core file storage).
-
-    Authentication uses a server-side session. `POST /auth/login` and
-    `POST /auth/register` set an HttpOnly session cookie; send it back on
-    every request. The cookie is named `__Host-pc_session` when
-    `COOKIE_SECURE=true` (default) and `pc_session` otherwise.
-
-    State-changing requests use `Content-Type: application/json`, except file
-    upload, which is `multipart/form-data`. Browser requests must originate
-    from the configured `APP_ORIGIN`.
-
-    ### Files and folders
-    Every file and folder belongs to one user and is visible only to them.
-    Another user's ids behave exactly like ids that do not exist (`404`), so
-    ids cannot be probed. Names are unique per folder, compared
-    case-insensitively, and files and folders share one namespace. File
-    contents live on the host filesystem under random identifiers; names are
-    metadata only and never become physical paths.
-
-    The top level is addressed by the folder id `root` when listing, and by
-    `null` / an omitted `parent_id` elsewhere.
-
-    ### Storage quotas
-    Each user has a storage limit. Uploads and copies that would exceed it
-    fail with `413 quota_exceeded`, even when many requests race.
+  version: 1.2.1
 servers:
   - url: http://localhost:8080/api/v1
     description: Backend, directly
@@ -225,6 +199,88 @@ paths:
         "415":
           $ref: "#/components/responses/Error"
         "422":
+          $ref: "#/components/responses/Error"
+  /auth/password-reset-request:
+    post:
+      tags: [Auth]
+      summary: Ask the administrator for a password reset
+      operationId: requestPasswordReset
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string }
+      responses:
+        "202":
+          description: Accepted, whether or not the account exists
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Set a new password using a temporary one
+      operationId: resetPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, temporary_password, new_password]
+              properties:
+                email: { type: string }
+                temporary_password: { type: string }
+                new_password: { type: string }
+      responses:
+        "200":
+          description: Password set; session cookie issued
+        default:
+          $ref: "#/components/responses/Error"
+  /admin/password-resets:
+    get:
+      tags: [Admin]
+      summary: List password reset requests
+      operationId: adminListPasswordResets
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Success
+        default:
+          $ref: "#/components/responses/Error"
+  /admin/password-resets/{id}:
+    delete:
+      tags: [Admin]
+      summary: Dismiss a password reset request
+      operationId: adminDismissPasswordReset
+      security:
+        - cookieAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Dismissed
+        default:
+          $ref: "#/components/responses/Error"
+  /admin/users/{id}/temporary-password:
+    post:
+      tags: [Admin]
+      summary: Generate a temporary password valid for 15 minutes
+      operationId: adminTemporaryPassword
+      security:
+        - cookieAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Temporary password, returned once
+        default:
           $ref: "#/components/responses/Error"
   /auth/change-password:
     post:

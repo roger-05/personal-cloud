@@ -39,4 +39,6 @@ Keep a folder on your computer in sync with your cloud: see the [desktop client 
 
 ## Account
 
+Forgot your password? Choose **Forgot password?** on the sign-in page, get a temporary password from your administrator (valid 15 minutes), sign in with it and set a new one. Set up desktop devices again afterwards.
+
 Open **Settings** to change your password, see your desktop devices and sign out a lost one. Changing the password signs you out of every other browser; desktop devices stay connected until you revoke them in Settings.

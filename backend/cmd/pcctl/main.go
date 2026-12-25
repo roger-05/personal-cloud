@@ -12,10 +12,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/roger-05/personal-cloud/backend/internal/audit"
+	"github.com/roger-05/personal-cloud/backend/internal/auth"
 	"github.com/roger-05/personal-cloud/backend/internal/blobcrypt"
 	"github.com/roger-05/personal-cloud/backend/internal/blobstore"
 	"github.com/roger-05/personal-cloud/backend/internal/config"
@@ -42,6 +45,8 @@ func main() {
 		err = cmdEncryptExisting(ctx, os.Args[2:], os.Stdout)
 	case "post-restore":
 		code, err = cmdPostRestore(ctx, os.Stdout)
+	case "temp-password":
+		err = cmdTempPassword(ctx, os.Args[2:], os.Stdout)
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -62,7 +67,8 @@ func usage() {
   keyid [-file FILE]      show the fingerprint of the key(s) in a key file
   fsck [-deep] [-json]    check every stored object against the database
   encrypt-existing        encrypt files stored before encryption was enabled
-  post-restore            run after restoring a backup`)
+  post-restore            run after restoring a backup
+  temp-password EMAIL     create a 15-minute temporary password for a locked-out account`)
 }
 
 func cmdKeygen(args []string, out io.Writer) error {
@@ -118,6 +124,44 @@ func cmdKeyID(args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "active key id: %s\n", kr.ActiveKeyID())
+	return nil
+}
+
+// cmdTempPassword is the recovery path when no administrator can sign in. Server access is the authorisation.
+func cmdTempPassword(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("temp-password: give exactly one email address")
+	}
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	pool, err := database.Connect(ctx, cfg.DatabaseURL, 2, log)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	store := auth.NewPostgresStore(pool)
+	hasher := auth.NewHasher(auth.Argon2Params{MemoryKiB: cfg.Argon2.MemoryKiB, Iterations: cfg.Argon2.Iterations, Parallelism: cfg.Argon2.Parallelism})
+	svc, err := auth.NewService(store, hasher, auth.Config{SessionTTL: cfg.SessionTTL})
+	if err != nil {
+		return err
+	}
+	u, err := store.GetUserByEmail(ctx, strings.ToLower(strings.TrimSpace(args[0])))
+	if errors.Is(err, auth.ErrNotFound) {
+		return fmt.Errorf("no account with the address %s", args[0])
+	}
+	if err != nil {
+		return err
+	}
+	u, temp, expires, err := svc.IssueTempPassword(ctx, "", u.ID)
+	if err != nil {
+		return err
+	}
+	audit.NewStore(pool, log).Record(ctx, audit.Event{Name: audit.AdminTempPassword, Success: true, ActorLabel: "Server console", TargetUserID: u.ID, Detail: map[string]any{"email": u.Email}})
+	fmt.Fprintf(out, "temporary password for %s: %s\nvalid until %s. Sign in with it to set a new password.\n", u.Email, temp, expires.Format(time.RFC1123))
 	return nil
 }
 
