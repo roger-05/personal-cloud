@@ -17,6 +17,8 @@ tags:
   - name: Sharing
   - name: Activity
   - name: Public links
+  - name: Linked folders
+    description: Read-only access to files that stay where they are on the server.
   - name: Health
   - name: Auth
   - name: Folders
@@ -562,7 +564,7 @@ paths:
       operationId: sharingKey
       security: [{cookieAuth: []}]
       responses:
-        "200": {description: The key, if any}
+        "200": {description: "The key, if any"}
     post:
       tags: [Sharing]
       summary: Generate or replace my sharing key
@@ -2085,6 +2087,8 @@ paths:
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
   /uploads/{id}/complete:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
     post:
       tags: [Uploads]
       summary: Finish the upload
@@ -2213,6 +2217,230 @@ paths:
       responses:
         "200": {description: "`ok`, `checked` and a list of `problems`"}
         "403": {$ref: "#/components/responses/Error"}
+  /links:
+    get:
+      tags: [Linked folders]
+      summary: List linked items I can open
+      operationId: listLinks
+      description: "Links the caller owns or that are shared with them."
+      security: [{cookieAuth: []}]
+      responses:
+        "200":
+          description: Links
+          content:
+            application/json:
+              schema: {type: object, properties: {links: {type: array, items: {$ref: "#/components/schemas/Link"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [Linked folders]
+      summary: Link a file or folder (administrators only)
+      operationId: createLink
+      description: "`path` is relative to `LINK_DIR`; empty or `.` links everything. Linking the same path again returns the existing link. Only `id` and `path` are meaningful in the response."
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: {type: string}
+      responses:
+        "201":
+          description: Linked
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Link"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /links/browse:
+    get:
+      tags: [Linked folders]
+      summary: Browse what can be linked (administrators only)
+      operationId: browseLinkable
+      description: "Lists a directory under `LINK_DIR`. Hidden names are omitted."
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: path, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: Directory entries
+          content:
+            application/json:
+              schema: {type: object, properties: {entries: {type: array, items: {$ref: "#/components/schemas/LinkEntry"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /links/{id}:
+    get:
+      tags: [Linked folders]
+      summary: Describe a link
+      operationId: getLink
+      description: "Owner or anyone it is shared with."
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: The link
+          content:
+            application/json:
+              schema: {type: object, properties: {link: {$ref: "#/components/schemas/Link"}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [Linked folders]
+      summary: Remove a link (administrators only)
+      operationId: deleteLink
+      description: "Only the administrator who owns the link. Files on the server are not touched."
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Removed}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /links/{id}/content:
+    get:
+      tags: [Linked folders]
+      summary: List a linked folder or fetch a file
+      operationId: getLinkContent
+      description: "A directory returns its entries as JSON. A file is streamed and supports ranges. Verified media and PDFs are inline; `download=1` forces an attachment."
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: path, in: query, description: "Item inside the link; omit for the linked item itself", schema: {type: string}}
+        - {name: download, in: query, schema: {type: string, enum: ["1"]}}
+      responses:
+        "200":
+          description: Directory entries or file content
+          content:
+            application/json:
+              schema: {type: object, properties: {entries: {type: array, items: {$ref: "#/components/schemas/LinkEntry"}}}}
+            "*/*":
+              schema: {type: string, format: binary}
+        "206": {description: Partial content}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /links/{id}/preview:
+    get:
+      tags: [Linked folders]
+      summary: Preview a linked file
+      operationId: previewLink
+      description: "Directories answer 404."
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: path, in: query, description: "Item inside the link; omit for the linked item itself", schema: {type: string}}
+      responses:
+        "200":
+          description: Preview descriptor
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PreviewOnly"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /links/{id}/shares:
+    get:
+      tags: [Linked folders]
+      summary: Who a link is shared with
+      operationId: listLinkShares
+      description: "Owner only; others get 404."
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: People with access
+          content:
+            application/json:
+              schema: {type: object, properties: {users: {type: array, items: {$ref: "#/components/schemas/LinkSharee"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      tags: [Linked folders]
+      summary: Replace who a link is shared with
+      operationId: updateLinkShares
+      description: "Owner only. The list replaces the previous one; an empty list stops sharing this link."
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_ids]
+              properties:
+                user_ids: {type: array, items: {type: string, format: uuid}}
+      responses:
+        "204": {description: Updated}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /link-shares:
+    get:
+      tags: [Linked folders]
+      summary: Who can open all my links
+      operationId: listLinkSpaceShares
+      description: "Lists people given access to every link of the caller."
+      security: [{cookieAuth: []}]
+      responses:
+        "200":
+          description: People with access
+          content:
+            application/json:
+              schema: {type: object, properties: {users: {type: array, items: {$ref: "#/components/schemas/LinkSharee"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [Linked folders]
+      summary: Open all my links to users (administrators only)
+      operationId: shareAllLinks
+      description: "Covers present and future links. Adds to the existing list."
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_ids]
+              properties:
+                user_ids: {type: array, items: {type: string, format: uuid}}
+      responses:
+        "204": {description: Shared}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /link-shares/{user_id}:
+    delete:
+      tags: [Linked folders]
+      summary: Remove one user's access to all my links (administrators only)
+      operationId: revokeAllLinkShare
+      description: "Links shared with that user one by one stay shared."
+      security: [{cookieAuth: []}]
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: Revoked}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   parameters:
     FolderIdOrRoot:
@@ -2281,6 +2509,28 @@ components:
                     password: Password must be at least 10 characters
                   request_id: 3f2a9c1d5e7b8a40
   schemas:
+    Link:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        path: {type: string}
+        can_manage: {type: boolean, description: True for the owner.}
+        name: {type: string}
+        dir: {type: boolean}
+        size_bytes: {type: integer, format: int64}
+        available: {type: boolean, description: False if the path can no longer be opened.}
+    LinkEntry:
+      type: object
+      properties:
+        name: {type: string}
+        dir: {type: boolean}
+        size_bytes: {type: integer, format: int64}
+    LinkSharee:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        display_name: {type: string}
+        created_at: {type: string, format: date-time}
     SyncEntry:
       type: object
       properties:
@@ -2759,7 +3009,7 @@ components:
         item_name: {type: string}
         detail: {type: object, additionalProperties: true}
         created_at: {type: string, format: date-time}
-        actor_id: {type: string, format: uuid, nullable: true, description: Who acted, when that was not the owner (another user or an administrator). Null means the owner did it.}
+        actor_id: {type: string, format: uuid, nullable: true, description: "Who acted, when that was not the owner (another user or an administrator). Null means the owner did it."}
         actor_name: {type: string, nullable: true}
         admin_action: {type: boolean, description: True for an action an administrator took on someone else's data.}
     AdminActivityEntry:

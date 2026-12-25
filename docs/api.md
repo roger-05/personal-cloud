@@ -1,6 +1,6 @@
 # API
 
-Full reference: [`openapi.yaml`](openapi.yaml) (OpenAPI 3, 78 endpoints). Open it in any OpenAPI viewer, for example the Swagger editor. A test keeps it identical to the routes the server actually serves.
+Full reference: [`openapi.yaml`](openapi.yaml) (OpenAPI 3, 111 endpoints). Open it in any OpenAPI viewer, for example the Swagger editor. A test keeps it identical to the routes the server actually serves.
 
 Base path: `/api/v1`. JSON in, JSON out.
 
@@ -46,6 +46,7 @@ Use the HTTP status first and `code` for details. Typical statuses: 400 bad inpu
 | Sharing | 6 | `POST /files/{id}/shares`, … |
 | Activity | 2 | `GET /activity`, … |
 | Public links | 5 | `GET /public/shares/{token}`, … |
+| Linked folders | 12 | `GET /links`, … |
 | Desktop sync | 16 | `POST /sync/devices`, … |
 | Storage | 1 | `GET /storage/usage` |
 | Uploads | 6 | `POST /uploads`, … |
